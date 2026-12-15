@@ -23,6 +23,7 @@ import { Integration } from '@prisma/client';
 import { hasExtension } from '@gitroom/helpers/utils/has.extension';
 import { timer } from '@gitroom/helpers/utils/timer';
 import { Rules } from '@gitroom/nestjs-libraries/chat/rules.description.decorator';
+import { ListPostsResult, ExternalPostItem, metaGet, metaDate, countMetric } from '@gitroom/nestjs-libraries/integrations/external-posts';
 
 @Rules(
   "Facebook posts can be text only, or include photos or a video. If it's a story, it must have at least one attachment (photo or video), and each media is published as a separate story."
@@ -1043,6 +1044,30 @@ export class FacebookProvider extends SocialAbstract implements SocialProvider {
         })),
       })) || []
     );
+  }
+
+  syncIntervalMinutes = 30;
+
+  async listPosts(id: string, accessToken: string, since: Date, cursor?: string): Promise<ListPostsResult> {
+    const fields = 'id,message,created_time,permalink_url,full_picture,attachments{media_type,target{id}}';
+    const json = await metaGet(
+      `https://graph.facebook.com/v23.0/${id}/published_posts?fields=${encodeURIComponent(fields)}&since=${Math.floor(+since / 1000)}&limit=50&access_token=${accessToken}${cursor ? `&after=${encodeURIComponent(cursor)}` : ''}`
+    );
+    const posts = (json.data ?? []).map((p: any): ExternalPostItem => {
+      const att = p.attachments?.data?.[0];
+      const bare = String(p.id).includes('_') ? String(p.id).split('_').pop()! : undefined;
+      return {
+        platformPostId: String(p.id),
+        // A Reel or photo is saved under its own ID, not the page_post ID the listing returns.
+        altIds: [...new Set([...(p.attachments?.data ?? []).map((a: any) => a.target?.id), bare].filter(Boolean).map(String))],
+        url: p.permalink_url,
+        content: p.message ?? '',
+        mediaType: att?.media_type === 'video' ? 'video' : att?.media_type === 'album' ? 'carousel' : att?.media_type === 'photo' ? 'image' : att?.media_type ? 'link' : 'text',
+        thumbnail: p.full_picture,
+        publishedAt: metaDate(p.created_time),
+      };
+    });
+    return { posts, next: json.paging?.next ? json.paging.cursors?.after : undefined };
   }
 
   async postAnalytics(

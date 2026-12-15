@@ -1,3 +1,4 @@
+import { ListPostsResult } from '@gitroom/nestjs-libraries/integrations/external-posts';
 import { Integration } from '@prisma/client';
 
 export interface ClientInformation {
@@ -50,6 +51,15 @@ export interface IAuthenticator {
     accessToken: string,
     url: string
   ): Promise<{ url: string }>;
+  // Minutes between checks for new posts; the sync uses 60 when a provider does not say.
+  syncIntervalMinutes?: number;
+  // One page of the channel's own posts, newest first, none older than `since`. Throws RateLimited / ListAuthError / Error, never returns [] for a failure.
+  listPosts?(
+    id: string,
+    accessToken: string,
+    since: Date,
+    cursor?: string
+  ): Promise<ListPostsResult>;
   missing?(
     id: string,
     accessToken: string

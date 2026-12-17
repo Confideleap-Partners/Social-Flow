@@ -46,6 +46,8 @@ services:
       # Enables Postiz's hourly missing-posts sweep (re-pokes QUEUE posts
       # whose publish workflow died) — required for durable posting.
       RUN_CRON: '${RUN_CRON:-true}'
+      EXTERNAL_SYNC_PROVIDERS: '${EXTERNAL_SYNC_PROVIDERS:-}'
+      EXTERNAL_SYNC_BACKFILL_DAYS: '${EXTERNAL_SYNC_BACKFILL_DAYS:-90}'
       # SocialFlow notification webhook target; auto-registered on every
       # channel connect (org id + HMAC token appended by the caller).
       SOCIALFLOW_WEBHOOK_PUBLIC_URL: '${SOCIALFLOW_WEBHOOK_PUBLIC_URL:-http://host.docker.internal:3004/api/webhooks/postiz}'

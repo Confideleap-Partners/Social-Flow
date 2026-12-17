@@ -6,6 +6,7 @@ import {
   Inject,
   Injectable,
 } from '@nestjs/common';
+import { ExternalSyncService } from '@gitroom/nestjs-libraries/integrations/external-sync.service';
 import { IntegrationRepository } from '@gitroom/nestjs-libraries/database/prisma/integrations/integration.repository';
 import { IntegrationManager } from '@gitroom/nestjs-libraries/integrations/integration.manager';
 import {
@@ -44,7 +45,8 @@ export class IntegrationService {
     @Inject(forwardRef(() => RefreshIntegrationService))
     private _refreshIntegrationService: RefreshIntegrationService,
     private _temporalService: TemporalService,
-    private _webhooksService: WebhooksService
+    private _webhooksService: WebhooksService,
+    private _externalSyncService: ExternalSyncService
   ) {}
 
   async changeActiveCron(orgId: string) {
@@ -583,6 +585,9 @@ export class IntegrationService {
       token: getIntegrationInformation.access_token,
       profile: getIntegrationInformation.username,
     });
+
+    // The channel is usable only now (page chosen), so this is when its older posts can be read.
+    void this._externalSyncService.startBackfill(org, id, getIntegration.providerIdentifier);
 
     return { success: true };
   }

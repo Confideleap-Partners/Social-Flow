@@ -309,6 +309,12 @@ export class InstagramStandaloneProvider
     );
   }
 
+  syncIntervalMinutes = 30;
+
+  async listPosts(id: string, accessToken: string, since: Date, cursor?: string) {
+    return instagramProvider.listPosts(id, accessToken, since, cursor, 'graph.instagram.com');
+  }
+
   async postAnalytics(
     integrationId: string,
     accessToken: string,

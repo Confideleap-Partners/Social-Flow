@@ -19,6 +19,7 @@ import { InstagramDto } from '@gitroom/nestjs-libraries/dtos/posts/providers-set
 import { Integration } from '@prisma/client';
 import { Rules } from '@gitroom/nestjs-libraries/chat/rules.description.decorator';
 import { Tool } from '@gitroom/nestjs-libraries/integrations/tool.decorator';
+import { ListPostsResult, ExternalPostItem, metaGet, metaDate, countMetric } from '@gitroom/nestjs-libraries/integrations/external-posts';
 import { hasExtension } from '@gitroom/helpers/utils/has.extension';
 
 @Rules(
@@ -1251,6 +1252,38 @@ export class InstagramProvider
       duration: audio.duration_in_ms || 0,
       previewUrl: audio.download_url || '',
     }));
+  }
+
+  syncIntervalMinutes = 30;
+
+  async listPosts(
+    id: string,
+    token: string,
+    since: Date,
+    cursor?: string,
+    type = 'graph.facebook.com'
+  ): Promise<ListPostsResult> {
+    const [accessToken] = token.split('___');
+    const fields = 'id,caption,media_type,permalink,thumbnail_url,media_url,timestamp,like_count,comments_count';
+    const json = await metaGet(
+      `https://${type}/v21.0/${id}/media?fields=${fields}&limit=50&access_token=${accessToken}${cursor ? `&after=${encodeURIComponent(cursor)}` : ''}`
+    );
+    const all: any[] = json.data ?? [];
+    const posts = all
+      .map((m) => ({ m, at: metaDate(m.timestamp) }))
+      .filter(({ at }) => at >= since)
+      .map(({ m, at }): ExternalPostItem => ({
+        platformPostId: String(m.id),
+        url: m.permalink,
+        content: m.caption ?? '',
+        mediaType: m.media_type === 'VIDEO' ? 'video' : m.media_type === 'CAROUSEL_ALBUM' ? 'carousel' : 'image',
+        thumbnail: m.thumbnail_url ?? m.media_url,
+        publishedAt: at,
+        metrics: [...countMetric('Likes', m.like_count, at), ...countMetric('Comments', m.comments_count, at)],
+      }));
+    // Newest first: once a post on this page is older than `since`, the next page is too.
+    const reachedEnd = posts.length < all.length;
+    return { posts, next: reachedEnd ? undefined : json.paging?.cursors?.after && json.paging?.next ? json.paging.cursors.after : undefined };
   }
 
   async postAnalytics(

@@ -19,7 +19,8 @@ import { InstagramDto } from '@gitroom/nestjs-libraries/dtos/posts/providers-set
 import { Integration } from '@prisma/client';
 import { Rules } from '@gitroom/nestjs-libraries/chat/rules.description.decorator';
 import { Tool } from '@gitroom/nestjs-libraries/integrations/tool.decorator';
-import { ListPostsResult, ExternalPostItem, metaGet, metaDate, countMetric } from '@gitroom/nestjs-libraries/integrations/external-posts';
+import { ListPostsResult, ExternalPostItem } from '@gitroom/nestjs-libraries/integrations/external-posts';
+import { metaGet, metaDate, countMetric } from '@gitroom/nestjs-libraries/integrations/social/meta.graph';
 import { hasExtension } from '@gitroom/helpers/utils/has.extension';
 
 @Rules(

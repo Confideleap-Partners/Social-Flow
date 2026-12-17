@@ -8,6 +8,7 @@ import { SubscriptionService } from '@gitroom/nestjs-libraries/database/prisma/s
 import { SubscriptionRepository } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/subscription.repository';
 import { NotificationService } from '@gitroom/nestjs-libraries/database/prisma/notifications/notification.service';
 import { IntegrationService } from '@gitroom/nestjs-libraries/database/prisma/integrations/integration.service';
+import { ExternalPostsService } from '@gitroom/nestjs-libraries/database/prisma/external-posts/external-posts.service';
 import { ExternalPostsRepository } from '@gitroom/nestjs-libraries/database/prisma/external-posts/external-posts.repository';
 import { ExternalSyncService } from '@gitroom/nestjs-libraries/integrations/external-sync.service';
 import { IntegrationRepository } from '@gitroom/nestjs-libraries/database/prisma/integrations/integration.repository';
@@ -81,6 +82,7 @@ import { AdminStatsService } from '@gitroom/nestjs-libraries/database/prisma/adm
     IntegrationManager,
     RefreshIntegrationService,
     ExternalPostsRepository,
+    ExternalPostsService,
     ExternalSyncService,
     ExtractContentService,
     OpenaiService,

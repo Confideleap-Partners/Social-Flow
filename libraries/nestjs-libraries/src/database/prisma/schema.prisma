@@ -980,3 +980,38 @@ model Announcement {
   color       AnnouncementColor @default(INFO)
   createdAt   DateTime          @default(now())
 }
+
+// Posts a channel already had on its platform, pulled in by the external sync. Never mixed into Post: Post rows are Postiz's own.
+model ExternalPost {
+  id             String    @id @default(cuid())
+  organizationId String
+  integrationId  String
+  platformPostId String
+  altIds         String? // JSON: other ids this post may be saved under in Post.releaseId
+  url            String?
+  content        String    @default("")
+  mediaType      String?
+  thumbnail      String?
+  publishedAt    DateTime
+  metrics        String? // JSON, same shape postAnalytics returns
+  metricsAt      DateTime?
+  removedAt      DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([integrationId, platformPostId])
+  @@index([organizationId, publishedAt])
+  @@index([integrationId, publishedAt])
+}
+
+model ExternalPostSync {
+  integrationId String    @id
+  status        String    @default("pending") // pending | running | ok | failed | rate_limited | token_expired | unsupported
+  backfillDays  Int?
+  backfilledAt  DateTime?
+  newestSeenAt  DateTime?
+  lastSuccessAt DateTime?
+  failures      Int       @default(0)
+  error         String?
+  updatedAt     DateTime  @updatedAt
+}

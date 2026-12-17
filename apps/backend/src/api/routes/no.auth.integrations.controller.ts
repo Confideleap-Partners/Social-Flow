@@ -21,6 +21,7 @@ import {
   AuthorizationActions,
   Sections,
 } from '@gitroom/backend/services/auth/permissions/permission.exception.class';
+import { ExternalSyncService } from '@gitroom/nestjs-libraries/integrations/external-sync.service';
 import { RefreshIntegrationService } from '@gitroom/nestjs-libraries/integrations/refresh.integration.service';
 import { OrganizationService } from '@gitroom/nestjs-libraries/database/prisma/organizations/organization.service';
 import { getSsrfSafeDispatcher } from '@gitroom/nestjs-libraries/dtos/webhooks/ssrf.safe.dispatcher';
@@ -32,7 +33,8 @@ export class NoAuthIntegrationsController {
     private _integrationManager: IntegrationManager,
     private _integrationService: IntegrationService,
     private _refreshIntegrationService: RefreshIntegrationService,
-    private _organizationService: OrganizationService
+    private _organizationService: OrganizationService,
+    private _externalSyncService: ExternalSyncService
   ) {}
 
   @Get('/')
@@ -263,6 +265,11 @@ export class NoAuthIntegrationsController {
       .catch((err) => {
         console.log(err);
       });
+
+    // A channel that needs no page step can be read now; the others start after saveProviderPage. The sync skips ones it already did.
+    if (!createUpdate.inBetweenSteps) {
+      void this._externalSyncService.startBackfill(org.id, createUpdate.id, integration);
+    }
 
     // Auto-register the SocialFlow notification webhook so publishes/errors
     // reach the customer's workspace inbox without manual setup. Idempotent —

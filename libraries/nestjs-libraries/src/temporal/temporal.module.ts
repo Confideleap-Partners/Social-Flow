@@ -77,7 +77,26 @@ export const getTemporalModule = (
                   maxHeartbeatThrottleInterval: '15s',
                 },
               };
-            }),
+            })
+            // Reads of a channel's older posts: one small queue, so they never compete with publishing.
+            .concat(
+              excludeQueues.includes('sync')
+                ? []
+                : [
+                    {
+                      taskQueue: 'sync',
+                      activityClasses: activityClasses!,
+                      autoStart: true,
+                      workerOptions: {
+                        maxConcurrentActivityTaskExecutions: Math.max(
+                          1,
+                          Math.floor((Number(process.env.EXTERNAL_SYNC_CONCURRENCY) || 2) / divider)
+                        ),
+                        maxHeartbeatThrottleInterval: '15s',
+                      },
+                    } as any,
+                  ]
+            ),
         }
       : {}),
   });

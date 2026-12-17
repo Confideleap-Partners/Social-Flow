@@ -23,7 +23,8 @@ import { Integration } from '@prisma/client';
 import { hasExtension } from '@gitroom/helpers/utils/has.extension';
 import { timer } from '@gitroom/helpers/utils/timer';
 import { Rules } from '@gitroom/nestjs-libraries/chat/rules.description.decorator';
-import { ListPostsResult, ExternalPostItem, metaGet, metaDate, countMetric } from '@gitroom/nestjs-libraries/integrations/external-posts';
+import { ListPostsResult, ExternalPostItem } from '@gitroom/nestjs-libraries/integrations/external-posts';
+import { metaGet, metaDate, countMetric } from '@gitroom/nestjs-libraries/integrations/social/meta.graph';
 
 @Rules(
   "Facebook posts can be text only, or include photos or a video. If it's a story, it must have at least one attachment (photo or video), and each media is published as a separate story."

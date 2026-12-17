@@ -16,7 +16,9 @@ export type SyncState = {
 export class ExternalPostsRepository {
   constructor(
     private _posts: PrismaRepository<'externalPost'>,
-    private _sync: PrismaRepository<'externalPostSync'>
+    private _sync: PrismaRepository<'externalPostSync'>,
+    private _integration: PrismaRepository<'integration'>,
+    private _postizPosts: PrismaRepository<'post'>
   ) {}
 
   getSync(integrationId: string) {
@@ -53,5 +55,33 @@ export class ExternalPostsRepository {
       });
     }
     return posts.length;
+  }
+
+  // Channels that can have posts listed: not deleted. Their sync state comes with them.
+  getChannels(organizationId: string, integrationId?: string) {
+    return this._integration.model.integration.findMany({
+      where: { organizationId, deletedAt: null, ...(integrationId ? { id: integrationId } : {}) },
+      select: { id: true, name: true, picture: true, providerIdentifier: true },
+    });
+  }
+
+  getSyncStates(integrationIds: string[]) {
+    return this._sync.model.externalPostSync.findMany({ where: { integrationId: { in: integrationIds } } });
+  }
+
+  listInRange(organizationId: string, integrationIds: string[], startDate: Date, endDate: Date, take: number) {
+    return this._posts.model.externalPost.findMany({
+      where: { organizationId, integrationId: { in: integrationIds }, removedAt: null, publishedAt: { gte: startDate, lte: endDate } },
+      orderBy: { publishedAt: 'desc' },
+      take,
+    });
+  }
+
+  // The posts Postiz published itself, by platform id or link. Deleted ones count too: it still published them.
+  findPublishedByPostiz(organizationId: string, ids: string[], urls: string[]) {
+    return this._postizPosts.model.post.findMany({
+      where: { organizationId, OR: [{ releaseId: { in: ids } }, { releaseURL: { in: urls } }] },
+      select: { releaseId: true, releaseURL: true },
+    });
   }
 }

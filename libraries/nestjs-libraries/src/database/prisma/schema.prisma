@@ -447,6 +447,7 @@ model Post {
   @@index([updatedAt])
   @@index([releaseURL])
   @@index([integrationId])
+  @@index([organizationId, releaseId])
 }
 
 model Notifications {

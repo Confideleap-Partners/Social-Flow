@@ -1,3 +1,5 @@
+import { ExternalPostsService } from '@gitroom/nestjs-libraries/database/prisma/external-posts/external-posts.service';
+import { GetExternalPostsDto } from '@gitroom/nestjs-libraries/dtos/external-posts/get.external.posts.dto';
 import {
   Body,
   Controller,
@@ -96,7 +98,8 @@ export class PublicIntegrationsController {
     private _notificationService: NotificationService,
     private _integrationManager: IntegrationManager,
     private _refreshIntegrationService: RefreshIntegrationService,
-    private _usersService: UsersService
+    private _usersService: UsersService,
+    private _externalPostsService: ExternalPostsService
   ) {}
 
   @Post('/upload')
@@ -203,6 +206,16 @@ export class PublicIntegrationsController {
       posts,
       // comments,
     };
+  }
+
+  // Posts a channel already had on its platform (synced when it was connected), marked as made through Postiz or outside it.
+  @Get('/external-posts')
+  async getExternalPosts(
+    @GetOrgFromRequest() org: Organization,
+    @Query() query: GetExternalPostsDto
+  ) {
+    Sentry.metrics.count('public_api-request', 1);
+    return this._externalPostsService.getExternalPosts(org.id, query);
   }
 
   @Post('/posts')

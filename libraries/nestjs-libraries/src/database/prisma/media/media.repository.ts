@@ -37,6 +37,17 @@ export class MediaRepository {
     });
   }
 
+  getMediaByIds(org: string, ids: string[]) {
+    return this._media.model.media.findMany({
+      where: {
+        id: { in: ids },
+        organizationId: org,
+        deletedAt: null,
+      },
+      select: { id: true, path: true },
+    });
+  }
+
   deleteMedia(org: string, id: string) {
     return this._media.model.media.update({
       where: {

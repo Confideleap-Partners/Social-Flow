@@ -33,6 +33,10 @@ export class MediaService {
     return this._mediaRepository.getMediaById(id);
   }
 
+  getMediaByIds(org: string, ids: string[]) {
+    return this._mediaRepository.getMediaByIds(org, ids);
+  }
+
   async generateImage(
     prompt: string,
     org: Organization,

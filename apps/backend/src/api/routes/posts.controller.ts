@@ -18,6 +18,7 @@ import { GetPostsListDto } from '@gitroom/nestjs-libraries/dtos/posts/get.posts.
 import { CheckPolicies } from '@gitroom/backend/services/auth/permissions/permissions.ability';
 import { ApiTags } from '@nestjs/swagger';
 import { GeneratorDto } from '@gitroom/nestjs-libraries/dtos/generator/generator.dto';
+import { GenerateCaptionsDto } from '@gitroom/nestjs-libraries/dtos/generator/generate.captions.dto';
 import { CreateGeneratedPostsDto } from '@gitroom/nestjs-libraries/dtos/generator/create.generated.posts.dto';
 import { AgentGraphService } from '@gitroom/nestjs-libraries/agent/agent.graph.service';
 import { Response } from 'express';
@@ -258,6 +259,15 @@ export class PostsController {
     }
 
     res.end();
+  }
+
+  @Post('/generator/captions')
+  @CheckPolicies([AuthorizationActions.Create, Sections.POSTS_PER_MONTH])
+  generateCaptions(
+    @GetOrgFromRequest() org: Organization,
+    @Body() body: GenerateCaptionsDto
+  ) {
+    return this._agentGraphService.generateCaptions(org.id, body);
   }
 
   @Delete('/:group')

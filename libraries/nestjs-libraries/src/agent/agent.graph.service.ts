@@ -15,7 +15,9 @@ import { z } from 'zod';
 import { MediaService } from '@gitroom/nestjs-libraries/database/prisma/media/media.service';
 import { UploadFactory } from '@gitroom/nestjs-libraries/upload/upload.factory';
 import { GeneratorDto } from '@gitroom/nestjs-libraries/dtos/generator/generator.dto';
+import { GenerateCaptionsDto } from '@gitroom/nestjs-libraries/dtos/generator/generate.captions.dto';
 import { generationError } from '@gitroom/nestjs-libraries/openai/generation.error';
+import { socialIntegrationList } from '@gitroom/nestjs-libraries/integrations/integration.manager';
 
 const tools = !process.env.TAVILY_API_KEY
   ? []
@@ -68,6 +70,15 @@ const hook = z.object({
     .describe(
       'Hook for the new post, don\'t take it from "the request of the user"'
     ),
+});
+
+const captions = z.object({
+  captions: z.array(
+    z.object({
+      integrationId: z.string(),
+      content: z.string(),
+    })
+  ),
 });
 
 const contentZod = (
@@ -422,5 +433,55 @@ export class AgentGraphService {
         version: 'v2',
       }
     );
+  }
+
+  async generateCaptions(orgId: string, body: GenerateCaptionsDto) {
+    const media = await this._mediaService.getMediaByIds(
+      orgId,
+      body.channels.flatMap((channel) => channel.media.map((item) => item.id))
+    );
+    const mediaById = new Map(media.map((item) => [item.id, item.path]));
+
+    const content: any[] = [
+      {
+        type: 'text',
+        text: `Create one distinct, ready-to-publish social caption for every channel below. Follow the common user prompt, adapt the writing to the platform, and never exceed its character limit. Use only the images assigned to that channel as visual context; do not invent images or claim details you cannot see. Return exactly one caption for each integrationId.\n\nCommon prompt:\n${body.prompt}`,
+      },
+    ];
+
+    for (const channel of body.channels) {
+      const provider = socialIntegrationList.find(
+        (item) => item.identifier === channel.identifier
+      );
+      if (!provider) continue;
+      let settings: any = undefined;
+      try {
+        settings = channel.additionalSettings
+          ? JSON.parse(channel.additionalSettings)
+          : undefined;
+      } catch {
+        // The provider has a safe default limit when channel settings are absent.
+      }
+      content.push({
+        type: 'text',
+        text: `\nChannel integrationId=${channel.id}; platform=${provider.name}; maximum characters=${provider.maxLength(settings)}. Images for this channel follow:`,
+      });
+      for (const image of channel.media) {
+        const path = mediaById.get(image.id);
+        if (path && /^https?:\/\//.test(path)) {
+          content.push({ type: 'image_url', image_url: { url: path } });
+        }
+      }
+    }
+
+    try {
+      const result = await model.withStructuredOutput(captions).invoke([
+        new HumanMessage({ content }),
+      ]);
+      const requested = new Set(body.channels.map((channel) => channel.id));
+      return result.captions.filter((caption) => requested.has(caption.integrationId));
+    } catch (err) {
+      throw generationError(err);
+    }
   }
 }

@@ -31,6 +31,11 @@ export interface AddEditModalProps {
       path: string;
     }>;
   }>;
+  channelValues?: Array<{
+    integrationId: string;
+    content: string;
+    media: Array<{ id: string; path: string }>;
+  }>;
 }
 
 export const AddEditModal: FC<AddEditModalProps> = (props) => {
@@ -205,6 +210,23 @@ export const AddEditModalInnerInner: FC<AddEditModalProps> = (props) => {
             },
           ]
     );
+
+    if (props.channelValues?.length) {
+      for (const value of props.channelValues) {
+        addInternalValue(0, value.integrationId, [
+          {
+            id: makeId(10),
+            content: value.content
+              .split('\n')
+              .map((line: string) => `<p>${line}</p>`)
+              .join(''),
+            delay: 0,
+            media: value.media,
+          },
+        ]);
+      }
+      setCurrent(props.channelValues[0].integrationId);
+    }
 
     return () => {
       reset();

@@ -31,15 +31,17 @@ function setup(
 ) {
   const repo = {
     getChannels: jest.fn().mockResolvedValue(channels),
-    getSyncStates: jest.fn().mockResolvedValue([
-      {
-        integrationId: 'ch1',
-        status: 'ok',
-        backfilledAt: day(1),
-        lastSuccessAt: day(1),
-        error: null,
-      },
-    ]),
+    getSyncStates: jest
+      .fn()
+      .mockResolvedValue([
+        {
+          integrationId: 'ch1',
+          status: 'ok',
+          backfilledAt: day(1),
+          lastSuccessAt: day(1),
+          error: null,
+        },
+      ]),
     listInRange: jest.fn().mockResolvedValue(rows),
     findPublishedByPostiz: jest.fn().mockResolvedValue({
       knownIds: new Set(postiz.map((p) => p.releaseId).filter(Boolean)),

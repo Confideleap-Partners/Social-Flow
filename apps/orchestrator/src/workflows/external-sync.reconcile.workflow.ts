@@ -1,6 +1,7 @@
 import { continueAsNew, proxyActivities, sleep } from '@temporalio/workflow';
 import type { ExternalSyncActivity } from '@gitroom/orchestrator/activities/external-sync.activity';
 
+// Runs on the default queue on purpose: it only starts workflows, it does not read from a platform (those reads run on `sync`).
 const { startMissingSyncs } = proxyActivities<ExternalSyncActivity>({
   startToCloseTimeout: '10 minute',
   retry: {

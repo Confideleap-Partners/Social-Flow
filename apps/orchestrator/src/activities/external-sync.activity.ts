@@ -26,6 +26,8 @@ const HOUR = 60 * 60 * 1000;
 // How long a failing channel waits before the next try: 1 hour, then 6, then 24.
 const BACKOFF = [HOUR, 6 * HOUR, 24 * HOUR];
 
+type Pulled = { saved: number; newest: Date | undefined; capped: boolean };
+
 export type BackfillArgs = {
   organizationId: string;
   integrationId: string;
@@ -37,11 +39,7 @@ export type BackfillResult = {
   note?: string;
 };
 
-export type SyncArgs = {
-  organizationId: string;
-  integrationId: string;
-  days: number;
-};
+export type SyncArgs = BackfillArgs;
 /** `stop`: the channel cannot be read any more, so its workflow ends (the hourly check restarts it when it can). `ok` and `waiting`: check again after `sleepMs`. */
 export type SyncResult = {
   status: 'stop' | 'ok' | 'waiting';
@@ -307,5 +305,3 @@ export class ExternalSyncActivity {
     return { saved, newest, capped: !!cursor };
   }
 }
-
-type Pulled = { saved: number; newest: Date | undefined; capped: boolean };

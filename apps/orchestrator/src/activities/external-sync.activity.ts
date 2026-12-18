@@ -1,16 +1,52 @@
 import { Injectable } from '@nestjs/common';
 import { Activity, ActivityMethod } from 'nestjs-temporal-core';
+import { Integration } from '@prisma/client';
 import { IntegrationService } from '@gitroom/nestjs-libraries/database/prisma/integrations/integration.service';
 import { IntegrationManager } from '@gitroom/nestjs-libraries/integrations/integration.manager';
 import { ExternalPostsRepository } from '@gitroom/nestjs-libraries/database/prisma/external-posts/external-posts.repository';
-import { ListAuthError, RateLimited } from '@gitroom/nestjs-libraries/integrations/external-posts';
+import {
+  ExternalSyncService,
+  enabledProviders,
+  syncIntervalMs,
+} from '@gitroom/nestjs-libraries/integrations/external-sync.service';
+import {
+  ListAuthError,
+  RateLimited,
+} from '@gitroom/nestjs-libraries/integrations/external-posts';
+import { SocialProvider } from '@gitroom/nestjs-libraries/integrations/social/social.integrations.interface';
 
-// Upper bounds for one backfill, so one huge account cannot hold a worker or the platform's quota.
+// Upper bounds for one pull, so one huge account cannot hold a worker or the platform's quota.
 export const MAX_PAGES = 20;
 export const MAX_POSTS = 500;
+// A check for new posts only reads the newest few pages.
+export const MAX_NEW_PAGES = 5;
+// New posts are looked for from a day before the newest one seen, so a post the platform listed late is still picked up.
+export const OVERLAP_MS = 24 * 60 * 60 * 1000;
+const HOUR = 60 * 60 * 1000;
+// How long a failing channel waits before the next try: 1 hour, then 6, then 24.
+const BACKOFF = [HOUR, 6 * HOUR, 24 * HOUR];
 
-export type BackfillArgs = { organizationId: string; integrationId: string; days: number };
-export type BackfillResult = { status: 'skipped' | 'already_done' | 'unsupported' | 'ok' | 'failed'; saved: number; note?: string };
+type Pulled = { saved: number; newest: Date | undefined; capped: boolean };
+
+export type BackfillArgs = {
+  organizationId: string;
+  integrationId: string;
+  days: number;
+};
+export type BackfillResult = {
+  status: 'skipped' | 'already_done' | 'unsupported' | 'ok' | 'failed';
+  saved: number;
+  note?: string;
+};
+
+export type SyncArgs = BackfillArgs;
+/** `stop`: the channel cannot be read any more, so its workflow ends (the hourly check restarts it when it can). `ok` and `waiting`: check again after `sleepMs`. */
+export type SyncResult = {
+  status: 'stop' | 'ok' | 'waiting';
+  sleepMs: number;
+  saved: number;
+  note?: string;
+};
 
 @Injectable()
 @Activity()
@@ -18,7 +54,8 @@ export class ExternalSyncActivity {
   constructor(
     private _integrationService: IntegrationService,
     private _integrationManager: IntegrationManager,
-    private _repo: ExternalPostsRepository
+    private _repo: ExternalPostsRepository,
+    private _externalSyncService: ExternalSyncService
   ) {}
 
   /**
@@ -26,45 +63,68 @@ export class ExternalSyncActivity {
    * and never touches the channel itself (no disconnect, no reconnect flag), so publishing is not affected.
    */
   @ActivityMethod()
-  async backfill({ organizationId, integrationId, days }: BackfillArgs): Promise<BackfillResult> {
-    const integration = await this._integrationService.getIntegrationById(organizationId, integrationId);
-    if (!integration || integration.deletedAt || integration.disabled || integration.refreshNeeded || integration.inBetweenSteps) {
+  async backfill({
+    organizationId,
+    integrationId,
+    days,
+  }: BackfillArgs): Promise<BackfillResult> {
+    const integration = await this._integrationService.getIntegrationById(
+      organizationId,
+      integrationId
+    );
+    if (
+      !integration ||
+      integration.deletedAt ||
+      integration.disabled ||
+      integration.refreshNeeded ||
+      integration.inBetweenSteps
+    ) {
       return { status: 'skipped', saved: 0 };
     }
 
     const sync = await this._repo.getSync(integrationId);
     if (sync?.backfilledAt) return { status: 'already_done', saved: 0 };
 
-    const provider = this._integrationManager.getSocialIntegration(integration.providerIdentifier);
+    const provider = this._integrationManager.getSocialIntegration(
+      integration.providerIdentifier
+    );
     if (!provider?.listPosts) {
       await this._repo.saveSync(integrationId, { status: 'unsupported' });
       return { status: 'unsupported', saved: 0 };
     }
     // The sync does not refresh tokens: a failed refresh would flag the channel for reconnect. It records it and waits for the next connect.
-    if (integration.tokenExpiration && integration.tokenExpiration < new Date()) {
+    if (
+      integration.tokenExpiration &&
+      integration.tokenExpiration < new Date()
+    ) {
       await this._repo.saveSync(integrationId, { status: 'token_expired' });
       return { status: 'skipped', saved: 0, note: 'token expired' };
     }
 
     const since = new Date(Date.now() - days * 864e5);
-    await this._repo.saveSync(integrationId, { status: 'running', backfillDays: days });
+    await this._repo.saveSync(integrationId, {
+      status: 'running',
+      backfillDays: days,
+    });
 
-    let saved = 0, pages = 0, cursor: string | undefined, newest: Date | undefined;
+    let pulled: Pulled;
     try {
-      do {
-        const page = await provider.listPosts(integration.internalId, integration.token, since, cursor);
-        saved += await this._repo.upsertPosts(organizationId, integrationId, page.posts);
-        for (const p of page.posts) if (!newest || p.publishedAt > newest) newest = p.publishedAt;
-        cursor = page.next;
-        pages++;
-      } while (cursor && pages < MAX_PAGES && saved < MAX_POSTS);
+      pulled = await this.pull(integration, provider, since, MAX_PAGES);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (err instanceof ListAuthError) {
-        await this._repo.saveSync(integrationId, { status: 'failed', error: message, failures: { increment: 1 } });
-        return { status: 'failed', saved, note: message }; // retrying cannot fix a refused permission
+        await this._repo.saveSync(integrationId, {
+          status: 'failed',
+          error: message,
+          failures: { increment: 1 },
+        });
+        return { status: 'failed', saved: 0, note: message }; // retrying cannot fix a refused permission
       }
-      await this._repo.saveSync(integrationId, { status: err instanceof RateLimited ? 'rate_limited' : 'failed', error: message, failures: { increment: 1 } });
+      await this._repo.saveSync(integrationId, {
+        status: err instanceof RateLimited ? 'rate_limited' : 'failed',
+        error: message,
+        failures: { increment: 1 },
+      });
       throw err; // the workflow's retry policy backs off and tries again
     }
 
@@ -72,10 +132,176 @@ export class ExternalSyncActivity {
       status: 'ok',
       backfilledAt: new Date(),
       lastSuccessAt: new Date(),
-      newestSeenAt: newest ?? null,
+      newestSeenAt: pulled.newest ?? null,
       failures: 0,
-      error: cursor ? `stopped at ${saved} posts; older posts were not fetched` : null,
+      error: pulled.capped
+        ? `stopped at ${pulled.saved} posts; older posts were not fetched`
+        : null,
     });
-    return { status: 'ok', saved, ...(cursor ? { note: 'capped' } : {}) };
+    return {
+      status: 'ok',
+      saved: pulled.saved,
+      ...(pulled.capped ? { note: 'capped' } : {}),
+    };
+  }
+
+  /**
+   * One check of a channel: the first pull of its older posts if that has not happened, otherwise the posts newer than the last one seen.
+   * Failures are recorded and answered with a longer wait (never thrown), so a failing channel does not retry in a tight loop. Like
+   * `backfill`, it only reads and never touches the channel itself.
+   */
+  @ActivityMethod()
+  async syncChannel({
+    organizationId,
+    integrationId,
+    days,
+  }: SyncArgs): Promise<SyncResult> {
+    const integration = await this._integrationService.getIntegrationById(
+      organizationId,
+      integrationId
+    );
+    if (
+      !integration ||
+      integration.deletedAt ||
+      integration.disabled ||
+      integration.refreshNeeded ||
+      integration.inBetweenSteps
+    ) {
+      return { status: 'stop', sleepMs: 0, saved: 0 };
+    }
+
+    const provider = this._integrationManager.getSocialIntegration(
+      integration.providerIdentifier
+    );
+    if (!provider?.listPosts) {
+      await this._repo.saveSync(integrationId, { status: 'unsupported' });
+      return { status: 'stop', sleepMs: 0, saved: 0 };
+    }
+
+    const interval = syncIntervalMs(provider);
+    const sync = await this._repo.getSync(integrationId);
+    // The sync does not refresh tokens (a failed refresh would flag the channel for reconnect): it records it and looks again next time.
+    if (
+      integration.tokenExpiration &&
+      integration.tokenExpiration < new Date()
+    ) {
+      await this._repo.saveSync(integrationId, { status: 'token_expired' });
+      return {
+        status: 'waiting',
+        sleepMs: interval,
+        saved: 0,
+        note: 'token expired',
+      };
+    }
+
+    const first = !sync?.backfilledAt;
+    const from = sync?.newestSeenAt ?? sync?.backfilledAt;
+    const since =
+      first || !from
+        ? new Date(Date.now() - days * 864e5)
+        : new Date(from.getTime() - OVERLAP_MS);
+    await this._repo.saveSync(integrationId, {
+      status: 'running',
+      ...(first ? { backfillDays: days } : {}),
+    });
+
+    try {
+      const pulled = await this.pull(
+        integration,
+        provider,
+        since,
+        first ? MAX_PAGES : MAX_NEW_PAGES
+      );
+      const newest =
+        pulled.newest &&
+        (!sync?.newestSeenAt || pulled.newest > sync.newestSeenAt)
+          ? pulled.newest
+          : sync?.newestSeenAt ?? null;
+      await this._repo.saveSync(integrationId, {
+        status: 'ok',
+        ...(first ? { backfilledAt: new Date() } : {}),
+        lastSuccessAt: new Date(),
+        newestSeenAt: newest,
+        failures: 0,
+        error:
+          first && pulled.capped
+            ? `stopped at ${pulled.saved} posts; older posts were not fetched`
+            : null,
+      });
+      return { status: 'ok', sleepMs: interval, saved: pulled.saved };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const failures = (sync?.failures ?? 0) + 1;
+      await this._repo.saveSync(integrationId, {
+        status: err instanceof RateLimited ? 'rate_limited' : 'failed',
+        error: message,
+        failures: { increment: 1 },
+      });
+      // A refused permission will not fix itself soon; anything else backs off 1 hour, 6, then 24.
+      const wait =
+        err instanceof ListAuthError
+          ? 6 * HOUR
+          : BACKOFF[Math.min(failures - 1, BACKOFF.length - 1)];
+      return {
+        status: 'waiting',
+        sleepMs: Math.max(interval, wait),
+        saved: 0,
+        note: message,
+      };
+    }
+  }
+
+  /** Makes sure every channel that should be synced has its workflow, spreading the first checks over 5 minutes. Returns how many it ensured. */
+  @ActivityMethod()
+  async startMissingSyncs(): Promise<number> {
+    const providers = enabledProviders().filter(
+      (id) => !!this._integrationManager.getSocialIntegration(id)?.listPosts
+    );
+    if (!providers.length) return 0;
+
+    let ensured = 0;
+    for (const channel of await this._repo.listSyncCandidates(providers)) {
+      const started = await this._externalSyncService.startSync(
+        channel.organizationId,
+        channel.id,
+        channel.providerIdentifier,
+        {
+          delayMs: Math.floor(Math.random() * 5 * 60 * 1000),
+        }
+      );
+      if (started) ensured++;
+    }
+    return ensured;
+  }
+
+  // Lists the channel's posts newest first until they are older than `since`, there are no more pages, or a limit is reached.
+  private async pull(
+    integration: Integration,
+    provider: SocialProvider,
+    since: Date,
+    maxPages: number
+  ): Promise<Pulled> {
+    let saved = 0;
+    let pages = 0;
+    let cursor: string | undefined;
+    let newest: Date | undefined;
+    do {
+      const page = await provider.listPosts!(
+        integration.internalId,
+        integration.token,
+        since,
+        cursor
+      );
+      saved += await this._repo.upsertPosts(
+        integration.organizationId,
+        integration.id,
+        page.posts
+      );
+      for (const post of page.posts)
+        if (!newest || post.publishedAt > newest) newest = post.publishedAt;
+      cursor = page.next;
+      pages++;
+    } while (cursor && pages < maxPages && saved < MAX_POSTS);
+    return { saved, newest, capped: !!cursor };
   }
 }

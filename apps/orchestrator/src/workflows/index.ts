@@ -14,3 +14,5 @@ export * from './send.email.workflow';
 export * from './refresh.token.workflow';
 export * from './streak.workflow';
 export * from './external-backfill.workflow';
+export * from './external-sync.workflow';
+export * from './external-sync.reconcile.workflow';

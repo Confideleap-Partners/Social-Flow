@@ -48,6 +48,7 @@ services:
       RUN_CRON: '${RUN_CRON:-true}'
       EXTERNAL_SYNC_PROVIDERS: '${EXTERNAL_SYNC_PROVIDERS:-}'
       EXTERNAL_SYNC_BACKFILL_DAYS: '${EXTERNAL_SYNC_BACKFILL_DAYS:-90}'
+      EXTERNAL_SYNC_INTERVAL_MINUTES: '${EXTERNAL_SYNC_INTERVAL_MINUTES:-}'
       # SocialFlow notification webhook target; auto-registered on every
       # channel connect (org id + HMAC token appended by the caller).
       SOCIALFLOW_WEBHOOK_PUBLIC_URL: '${SOCIALFLOW_WEBHOOK_PUBLIC_URL:-http://host.docker.internal:3004/api/webhooks/postiz}'

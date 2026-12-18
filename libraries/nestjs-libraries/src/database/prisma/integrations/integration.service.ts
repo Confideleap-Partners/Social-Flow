@@ -587,7 +587,7 @@ export class IntegrationService {
     });
 
     // The channel is usable only now (page chosen), so this is when its older posts can be read.
-    void this._externalSyncService.startBackfill(org, id, getIntegration.providerIdentifier);
+    void this._externalSyncService.startSync(org, id, getIntegration.providerIdentifier);
 
     return { success: true };
   }

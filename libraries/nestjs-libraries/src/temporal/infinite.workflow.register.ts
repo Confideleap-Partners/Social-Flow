@@ -15,6 +15,18 @@ export class InfiniteWorkflowRegister implements OnModuleInit {
             taskQueue: 'main',
           });
       } catch (err) {}
+
+      // Keeps every channel's post sync running (see externalSyncReconcileWorkflow). Off unless a provider is switched on.
+      if (process.env.EXTERNAL_SYNC_PROVIDERS) {
+        try {
+          await this._temporalService.client
+            ?.getRawClient()
+            ?.workflow?.start('externalSyncReconcileWorkflow', {
+              workflowId: 'external-sync-reconcile',
+              taskQueue: 'main',
+            });
+        } catch (err) {}
+      }
     }
   }
 }

@@ -91,6 +91,20 @@ export class ExternalPostsRepository {
     });
   }
 
+  // Channels whose posts should be synced: on a provider the sync is switched on for, and in a state where reading is allowed.
+  listSyncCandidates(providerIdentifiers: string[]) {
+    return this._integration.model.integration.findMany({
+      where: {
+        providerIdentifier: { in: providerIdentifiers },
+        deletedAt: null,
+        disabled: false,
+        refreshNeeded: false,
+        inBetweenSteps: false,
+      },
+      select: { id: true, organizationId: true, providerIdentifier: true },
+    });
+  }
+
   getSyncStates(integrationIds: string[]) {
     return this._sync.model.externalPostSync.findMany({
       where: { integrationId: { in: integrationIds } },
@@ -128,6 +142,8 @@ export class ExternalPostsRepository {
       const found = await this._postizPosts.model.post.findMany({
         where: {
           organizationId,
+          // Posts of a deleted channel no longer show in Postiz, so they do not count as published through it.
+          integration: { deletedAt: null },
           OR: [
             { releaseId: { in: ids.slice(i, i + 500) } },
             { releaseURL: { in: urls.slice(i, i + 500) } },

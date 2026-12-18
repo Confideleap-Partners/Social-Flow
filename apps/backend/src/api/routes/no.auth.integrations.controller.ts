@@ -268,7 +268,7 @@ export class NoAuthIntegrationsController {
 
     // A channel that needs no page step can be read now; the others start after saveProviderPage. The sync skips ones it already did.
     if (!createUpdate.inBetweenSteps) {
-      void this._externalSyncService.startBackfill(org.id, createUpdate.id, integration);
+      void this._externalSyncService.startSync(org.id, createUpdate.id, integration);
     }
 
     // Auto-register the SocialFlow notification webhook so publishes/errors

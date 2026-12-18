@@ -250,10 +250,13 @@ jobs:
             }
 
       - name: Prune old images
+        # Housekeeping only: the release is already live. Removing many large images can take minutes, and a slow or failed
+        # cleanup must not mark a successful deploy as failed.
+        continue-on-error: true
         uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
         with:
           host: ${{ env.VPS_HOST }}
           username: ${{ inputs.vps_user }}
           key: ${{ env.VPS_SSH_KEY }}
-          command_timeout: 30s
+          command_timeout: 10m
           script: docker image prune -af --filter "until=24h" || true

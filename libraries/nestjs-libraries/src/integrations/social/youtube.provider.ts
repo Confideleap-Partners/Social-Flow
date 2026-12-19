@@ -1,3 +1,4 @@
+import { ListPostsResult, ExternalPostItem, countMetric, listErrorFrom } from '@gitroom/nestjs-libraries/integrations/external-posts';
 import {
   AnalyticsData,
   AuthTokenDetails,
@@ -987,6 +988,51 @@ export class YoutubeProvider extends SocialAbstract implements SocialProvider {
       return acc;
     } catch (err) {
       return [];
+    }
+  }
+
+  syncIntervalMinutes = 360;
+
+  // The channel's uploads, newest first, with their counts. The uploads playlist id is the channel id with `UC` swapped for `UU`.
+  async listPosts(id: string, accessToken: string, since: Date, cursor?: string): Promise<ListPostsResult> {
+    const { client, youtube } = clientAndYoutube();
+    client.setCredentials({ access_token: accessToken });
+    const youtubeClient = youtube(client);
+    try {
+      const playlistId = id.startsWith('UC')
+        ? `UU${id.slice(2)}`
+        : (await youtubeClient.channels.list({ part: ['contentDetails'], id: [id] })).data.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
+      if (!playlistId) return { posts: [] };
+      const page = await youtubeClient.playlistItems.list({ part: ['snippet', 'contentDetails'], playlistId, maxResults: 50, ...(cursor ? { pageToken: cursor } : {}) });
+      // A private or deleted video stays in the playlist with no publish date.
+      const items = (page.data.items ?? []).filter((i) => i.contentDetails?.videoId && i.contentDetails.videoPublishedAt);
+      const inRange = items.filter((i) => new Date(i.contentDetails!.videoPublishedAt!) >= since);
+      const stats = inRange.length
+        ? (await youtubeClient.videos.list({ part: ['statistics'], id: inRange.map((i) => i.contentDetails!.videoId!) })).data.items ?? []
+        : [];
+      const posts = inRange.map((item): ExternalPostItem => {
+        const videoId = item.contentDetails!.videoId!;
+        const at = new Date(item.contentDetails!.videoPublishedAt!);
+        const s = stats.find((v) => v.id === videoId)?.statistics;
+        return {
+          platformPostId: videoId,
+          url: `https://www.youtube.com/watch?v=${videoId}`,
+          content: [item.snippet?.title, item.snippet?.description].filter(Boolean).join('\n\n'),
+          mediaType: 'video',
+          thumbnail: item.snippet?.thumbnails?.high?.url ?? item.snippet?.thumbnails?.medium?.url ?? undefined,
+          publishedAt: at,
+          metrics: [
+            ...countMetric('Views', s?.viewCount ? Number(s.viewCount) : undefined, at),
+            ...countMetric('Likes', s?.likeCount ? Number(s.likeCount) : undefined, at),
+            ...countMetric('Comments', s?.commentCount ? Number(s.commentCount) : undefined, at),
+          ],
+        };
+      });
+      // Newest first: once an item of this page is older than `since`, the next page is too.
+      return { posts, next: inRange.length === items.length ? page.data.nextPageToken ?? undefined : undefined };
+    } catch (err: any) {
+      const reason = err?.errors?.[0]?.reason;
+      throw listErrorFrom(Number(err?.code) || err?.response?.status, err?.message ?? 'YouTube request failed', ['quotaExceeded', 'rateLimitExceeded', 'userRateLimitExceeded', 'dailyLimitExceeded'].includes(reason));
     }
   }
 

@@ -1,3 +1,5 @@
+import { metaGet, metaDate } from '@gitroom/nestjs-libraries/integrations/social/meta.graph';
+import { ListPostsResult, ExternalPostItem } from '@gitroom/nestjs-libraries/integrations/external-posts';
 import {
   AnalyticsData,
   AuthTokenDetails,
@@ -856,6 +858,27 @@ export class ThreadsProvider extends SocialAbstract implements SocialProvider {
     }
 
     return false;
+  }
+
+  syncIntervalMinutes = 60;
+
+  // The account's own threads, newest first. Reposts of other people's threads are left out.
+  async listPosts(id: string, accessToken: string, since: Date, cursor?: string): Promise<ListPostsResult> {
+    const fields = 'id,text,timestamp,permalink,media_type,media_url,thumbnail_url';
+    const json = await metaGet(
+      `https://graph.threads.net/v1.0/${id}/threads?fields=${fields}&since=${Math.floor(+since / 1000)}&limit=50&access_token=${accessToken}${cursor ? `&after=${encodeURIComponent(cursor)}` : ''}`
+    );
+    const posts = ((json.data ?? []) as any[])
+      .filter((t) => t.media_type !== 'REPOST_FACADE')
+      .map((t): ExternalPostItem => ({
+        platformPostId: String(t.id),
+        url: t.permalink,
+        content: t.text ?? '',
+        mediaType: t.media_type === 'VIDEO' ? 'video' : t.media_type === 'CAROUSEL_ALBUM' ? 'carousel' : t.media_type === 'IMAGE' ? 'image' : 'text',
+        thumbnail: t.thumbnail_url ?? t.media_url,
+        publishedAt: metaDate(t.timestamp),
+      }));
+    return { posts, next: json.paging?.next ? json.paging.cursors?.after : undefined };
   }
 
   async postAnalytics(

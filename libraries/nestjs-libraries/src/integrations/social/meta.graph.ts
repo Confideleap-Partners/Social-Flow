@@ -2,7 +2,6 @@ import {
   ListAuthError,
   RateLimited,
 } from '@gitroom/nestjs-libraries/integrations/external-posts';
-import { AnalyticsData } from '@gitroom/nestjs-libraries/integrations/social/social.integrations.interface';
 
 /* Helpers shared by the providers on Meta's Graph API (Instagram, Facebook, Threads). */
 
@@ -33,20 +32,3 @@ export async function metaGet(url: string): Promise<any> {
 // Meta timestamps look like 2026-01-02T10:00:00+0000, which not every runtime parses.
 export const metaDate = (s: string) =>
   new Date(s.replace(/([+-]\d{2})(\d{2})$/, '$1:$2'));
-
-export const countMetric = (
-  label: string,
-  value: unknown,
-  date: Date
-): AnalyticsData[] =>
-  typeof value === 'number'
-    ? [
-        {
-          label,
-          data: [
-            { total: String(value), date: date.toISOString().slice(0, 10) },
-          ],
-          percentageChange: 0,
-        },
-      ]
-    : [];

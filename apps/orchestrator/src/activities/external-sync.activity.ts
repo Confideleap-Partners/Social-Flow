@@ -180,18 +180,23 @@ export class ExternalSyncActivity {
 
     const interval = syncIntervalMs(provider);
     const sync = await this._repo.getSync(integrationId);
-    // The sync does not refresh tokens (a failed refresh would flag the channel for reconnect): it records it and looks again next time.
+    // An expired token gets a quiet refresh (see refreshQuietly); when that does not work, the sync records it and looks again next time.
+    let readable = integration;
     if (
       integration.tokenExpiration &&
       integration.tokenExpiration < new Date()
     ) {
-      await this._repo.saveSync(integrationId, { status: 'token_expired' });
-      return {
-        status: 'waiting',
-        sleepMs: interval,
-        saved: 0,
-        note: 'token expired',
-      };
+      const token = await this.refreshQuietly(integration, provider);
+      if (!token) {
+        await this._repo.saveSync(integrationId, { status: 'token_expired' });
+        return {
+          status: 'waiting',
+          sleepMs: interval,
+          saved: 0,
+          note: 'token expired',
+        };
+      }
+      readable = { ...integration, token };
     }
 
     const first = !sync?.backfilledAt;
@@ -207,7 +212,7 @@ export class ExternalSyncActivity {
 
     try {
       const pulled = await this.pull(
-        integration,
+        readable,
         provider,
         since,
         first ? MAX_PAGES : MAX_NEW_PAGES
@@ -272,6 +277,38 @@ export class ExternalSyncActivity {
       if (started) ensured++;
     }
     return ensured;
+  }
+
+  /**
+   * Some providers' tokens expire within the hour or the month and nothing renews them until someone publishes. This asks the provider
+   * for a new one and keeps it, as a normal refresh does, but a failure changes nothing: unlike `RefreshIntegrationService.refresh` it
+   * never flags the channel for reconnect or tells the user, because a read must not interrupt publishing.
+   */
+  private async refreshQuietly(
+    integration: Integration,
+    provider: SocialProvider
+  ): Promise<string | undefined> {
+    if (!integration.refreshToken) return undefined;
+    try {
+      const refreshed = await provider.refreshToken(integration.refreshToken);
+      if (!refreshed?.accessToken) return undefined;
+      await this._integrationService.createOrUpdateIntegration(
+        undefined,
+        !!provider.oneTimeToken,
+        integration.organizationId,
+        integration.name,
+        integration.picture!,
+        'social',
+        integration.internalId,
+        integration.providerIdentifier,
+        refreshed.accessToken,
+        refreshed.refreshToken,
+        refreshed.expiresIn
+      );
+      return refreshed.accessToken;
+    } catch {
+      return undefined;
+    }
   }
 
   // Lists the channel's posts newest first until they are older than `since`, there are no more pages, or a limit is reached.

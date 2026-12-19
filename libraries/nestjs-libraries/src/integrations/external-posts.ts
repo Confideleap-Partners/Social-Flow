@@ -44,13 +44,17 @@ export const countMetric = (
       ]
     : [];
 
-/** The typed error a platform's answer means for the sync: slow down (429, or the platform says it is a quota), refused (401, 403), anything else a plain error. */
+/** The typed error a platform's answer means for the sync: slow down (429, or the platform says it is a quota), refused (401, 403) or payment needed (402: the platform account has no plan or credits for reads), anything else a plain error. */
 export function listErrorFrom(
   status: number | undefined,
   message: string,
   rateLimited = false
 ): Error {
   if (rateLimited || status === 429) return new RateLimited(message);
+  if (status === 402)
+    return new ListAuthError(
+      `Payment required (402): the platform account needs a plan or credits that allow reading posts. ${message}`
+    );
   if (status === 401 || status === 403) return new ListAuthError(message);
   return new Error(message);
 }

@@ -36,8 +36,12 @@ describe('generic list errors', () => {
     [200, true, RateLimited],
     [401, false, ListAuthError],
     [403, false, ListAuthError],
+    [402, false, ListAuthError],
   ])('status %i (rate limited: %s)', (status, limited, type) => {
     expect(listErrorFrom(status, 'x', limited)).toBeInstanceOf(type);
+  });
+  it('says what a 402 means', () => {
+    expect(listErrorFrom(402, 'Request failed with code 402').message).toMatch(/Payment required \(402\).*plan or credits.*code 402/);
   });
   it('anything else is a plain error', () => {
     const e = listErrorFrom(500, 'boom');

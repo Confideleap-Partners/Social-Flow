@@ -118,6 +118,18 @@ describe('settings', () => {
 });
 
 describe('syncChannel (the recurring check)', () => {
+  beforeEach(() => { process.env.EXTERNAL_SYNC_PROVIDERS = 'instagram'; });
+  afterEach(() => { delete process.env.EXTERNAL_SYNC_PROVIDERS; });
+
+  it('ends the workflow when the provider has been taken out of EXTERNAL_SYNC_PROVIDERS', async () => {
+    process.env.EXTERNAL_SYNC_PROVIDERS = 'facebook';
+    const t = setup();
+    expect(await t.check()).toEqual({ status: 'stop', sleepMs: 0, saved: 0 });
+    expect(t.listPosts).not.toHaveBeenCalled();
+    process.env.EXTERNAL_SYNC_PROVIDERS = '';
+    expect((await t.check()).status).toBe('stop');
+  });
+
   const MIN = 60_000;
   const done = {
     backfilledAt: new Date('2026-12-01T00:00:00Z'),
@@ -278,6 +290,9 @@ describe('syncChannel (the recurring check)', () => {
 });
 
 describe('syncChannel with an expired token', () => {
+  beforeEach(() => { process.env.EXTERNAL_SYNC_PROVIDERS = 'instagram'; });
+  afterEach(() => { delete process.env.EXTERNAL_SYNC_PROVIDERS; });
+
   const expired = (over: Record<string, unknown> = {}) => channel({ tokenExpiration: new Date(Date.now() - 1000), refreshToken: 'refresh-1', name: 'Brand', picture: 'p.jpg', organizationId: 'org', ...over });
   const fresh = { accessToken: 'new-token', refreshToken: 'refresh-2', expiresIn: 3600 };
 

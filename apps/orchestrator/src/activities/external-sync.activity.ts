@@ -7,6 +7,7 @@ import { ExternalPostsRepository } from '@gitroom/nestjs-libraries/database/pris
 import {
   ExternalSyncService,
   enabledProviders,
+  syncEnabledFor,
   syncIntervalMs,
 } from '@gitroom/nestjs-libraries/integrations/external-sync.service';
 import {
@@ -167,6 +168,11 @@ export class ExternalSyncActivity {
       integration.refreshNeeded ||
       integration.inBetweenSteps
     ) {
+      return { status: 'stop', sleepMs: 0, saved: 0 };
+    }
+
+    // Taking a provider out of EXTERNAL_SYNC_PROVIDERS ends the workflows already running for it at their next check.
+    if (!syncEnabledFor(integration.providerIdentifier)) {
       return { status: 'stop', sleepMs: 0, saved: 0 };
     }
 

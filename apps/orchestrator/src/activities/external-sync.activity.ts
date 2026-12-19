@@ -283,6 +283,10 @@ export class ExternalSyncActivity {
    * Some providers' tokens expire within the hour or the month and nothing renews them until someone publishes. This asks the provider
    * for a new one and keeps it, as a normal refresh does, but a failure changes nothing: unlike `RefreshIntegrationService.refresh` it
    * never flags the channel for reconnect or tells the user, because a read must not interrupt publishing.
+   *
+   * Safe only for providers whose refresh token does not change on use (Google, LinkedIn, Pinterest): a publish refreshing at the same
+   * moment saves an equally valid token. Do not switch the sync on for a provider that rotates it without taking a lock shared with
+   * publishing. `reConnect` is not called: for these providers it only returns the name and picture, which are kept as they are.
    */
   private async refreshQuietly(
     integration: Integration,
@@ -302,7 +306,7 @@ export class ExternalSyncActivity {
         integration.internalId,
         integration.providerIdentifier,
         refreshed.accessToken,
-        refreshed.refreshToken,
+        refreshed.refreshToken || integration.refreshToken, // never replace the stored one with nothing
         refreshed.expiresIn
       );
       return refreshed.accessToken;

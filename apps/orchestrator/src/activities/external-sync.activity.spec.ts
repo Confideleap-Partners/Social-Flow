@@ -291,6 +291,12 @@ describe('syncChannel with an expired token', () => {
     expect(lastSync(t.repo).status).toBe('ok');
   });
 
+  it('keeps the stored refresh token when the provider gives none back', async () => {
+    const t = setup({ integration: expired(), refreshToken: jest.fn().mockResolvedValue({ accessToken: 'new-token', refreshToken: '', expiresIn: 3600 }) });
+    await t.check();
+    expect(t.integrations.createOrUpdateIntegration.mock.calls[0][9]).toBe('refresh-1');
+  });
+
   it.each([
     ['the provider cannot refresh it', { refreshToken: jest.fn().mockResolvedValue(false) }, {}],
     ['the provider returns no token', { refreshToken: jest.fn().mockResolvedValue({ accessToken: '' }) }, {}],

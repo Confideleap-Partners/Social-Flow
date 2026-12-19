@@ -1570,6 +1570,7 @@ export class XProvider extends SocialAbstract implements SocialProvider {
   syncIntervalMinutes = 1440;
 
   async listPosts(id: string, accessToken: string, since: Date, cursor?: string): Promise<ListPostsResult> {
+    // The sync was switched on for X on purpose, so a read that is switched off is said out loud (an error on the sync row), not an empty list.
     if (process.env.DISABLE_X_ANALYTICS) throw new ListAuthError('Reading X posts is switched off (DISABLE_X_ANALYTICS)');
     const [accessTokenSplit, accessSecretSplit] = accessToken.split(':');
     const client = new TwitterApi({

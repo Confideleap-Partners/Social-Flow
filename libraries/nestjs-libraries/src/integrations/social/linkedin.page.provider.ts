@@ -468,7 +468,8 @@ export class LinkedinPageProvider
   syncIntervalMinutes = 360;
 
   // The organization's posts through LinkedIn's posts API, `cursor` being the offset of the next page. LinkedIn orders them by last
-  // change, not by date, so a page with nothing in range (not one old post) ends the listing.
+  // change, not by date, so a page with nothing in range (not one old post) ends the listing. Paging by `start` and `count` is as
+  // the posts API documents it and has not been run against a real page yet.
   async listPosts(id: string, accessToken: string, since: Date, cursor?: string): Promise<ListPostsResult> {
     const start = Number(cursor) || 0;
     const json = await listGet(
@@ -490,7 +491,8 @@ export class LinkedinPageProvider
           publishedAt: new Date(p.publishedAt ?? p.createdAt),
         };
       });
-    return { posts, next: all.length === 50 && posts.length > 0 ? String(start + 50) : undefined };
+    const anyInRange = all.some((p) => new Date(p.publishedAt ?? p.createdAt) >= since);
+    return { posts, next: all.length === 50 && anyInRange ? String(start + 50) : undefined };
   }
 
   async postAnalytics(

@@ -645,8 +645,8 @@ export class PinterestProvider
         thumbnail: pin.media?.images?.['600x']?.url ?? pin.media?.cover_image_url,
         publishedAt: new Date(pin.created_at),
       }));
-    // Newest first: once a pin of this page is older than `since`, the next page is too.
-    return { posts, next: posts.length === all.length ? json.bookmark ?? undefined : undefined };
+    // Pinterest lists newest first (not yet confirmed on a real account), so a page with nothing in range ends the listing.
+    return { posts, next: posts.length > 0 ? json.bookmark ?? undefined : undefined };
   }
 
   async postAnalytics(

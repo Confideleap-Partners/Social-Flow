@@ -1028,10 +1028,11 @@ export class YoutubeProvider extends SocialAbstract implements SocialProvider {
           ],
         };
       });
-      // Newest first: once an item of this page is older than `since`, the next page is too.
-      return { posts, next: inRange.length === items.length ? page.data.nextPageToken ?? undefined : undefined };
+      // The playlist is ordered by when a video was added, not published (one made public later can sit lower), so the next page is
+      // asked for while this one has anything in range.
+      return { posts, next: inRange.length > 0 ? page.data.nextPageToken ?? undefined : undefined };
     } catch (err: any) {
-      const reason = err?.errors?.[0]?.reason;
+      const reason = err?.errors?.[0]?.reason ?? err?.response?.data?.error?.errors?.[0]?.reason;
       throw listErrorFrom(Number(err?.code) || err?.response?.status, err?.message ?? 'YouTube request failed', ['quotaExceeded', 'rateLimitExceeded', 'userRateLimitExceeded', 'dailyLimitExceeded'].includes(reason));
     }
   }

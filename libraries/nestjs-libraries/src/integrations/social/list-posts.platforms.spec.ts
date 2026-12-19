@@ -76,6 +76,14 @@ describe('LinkedIn page listPosts', () => {
     expect(r.posts[1].altIds).toEqual(['urn:li:share:2']);
   });
 
+  it('keeps going past a full page of drafts while it has anything in range, and stops on one with nothing', async () => {
+    const drafts = { elements: Array.from({ length: 50 }, (_, i) => ({ id: `urn:li:share:${i}`, lifecycleState: 'DRAFT', createdAt: ms('2026-12-01T00:00:00Z') })) };
+    global.fetch = reply(drafts) as any;
+    expect((await new LinkedinPageProvider().listPosts('123', 'tok', since)).next).toBe('50');
+    global.fetch = reply({ elements: Array.from({ length: 50 }, (_, i) => ({ id: `urn:li:share:${i}`, lifecycleState: 'PUBLISHED', publishedAt: ms('2026-01-01T00:00:00Z') })) }) as any;
+    expect((await new LinkedinPageProvider().listPosts('123', 'tok', since)).next).toBeUndefined();
+  });
+
   it('asks for the next offset while a full page still has posts in range', async () => {
     const full = { elements: Array.from({ length: 50 }, (_, i) => ({ id: `urn:li:share:${i}`, lifecycleState: 'PUBLISHED', publishedAt: ms('2026-12-01T00:00:00Z') })) };
     global.fetch = reply(full) as any;
@@ -153,7 +161,7 @@ describe('YouTube listPosts', () => {
     expect(r.posts[0]).toMatchObject({ mediaType: 'video', url: 'https://www.youtube.com/watch?v=v3', content: 'New video\n\nAbout it', thumbnail: 'https://i/v3.jpg' });
     expect(r.posts[0].metrics!.map((m) => [m.label, m.data[0].total])).toEqual([['Views', '1200'], ['Likes', '40'], ['Comments', '5']]);
     expect(r.posts[1].metrics).toEqual([]);
-    expect(r.next).toBeUndefined(); // a video older than `since` was on the page
+    expect(r.next).toBe('TOK'); // the playlist is not in publish order, so a page with anything in range asks for the next one
   });
 
   it('asks for the next page while every video is in range', async () => {
@@ -163,9 +171,9 @@ describe('YouTube listPosts', () => {
     expect(youtubeApi.playlistItems.list).toHaveBeenCalledWith(expect.objectContaining({ pageToken: 'PREV' }));
   });
 
-  it('does not ask for counts when nothing is in range', async () => {
-    youtubeApi.playlistItems.list.mockResolvedValue({ data: { items: [items[2]] } });
-    expect((await new YoutubeProvider().listPosts('UCabc', 'tok', since)).posts).toEqual([]);
+  it('does not ask for counts when nothing is in range, and ends the listing', async () => {
+    youtubeApi.playlistItems.list.mockResolvedValue({ data: { items: [items[2]], nextPageToken: 'TOK' } });
+    expect(await new YoutubeProvider().listPosts('UCabc', 'tok', since)).toEqual({ posts: [], next: undefined });
     expect(youtubeApi.videos.list).not.toHaveBeenCalled();
   });
 
@@ -181,6 +189,7 @@ describe('YouTube listPosts', () => {
     [{ code: 429, message: 'slow' }, RateLimited],
     [{ code: 401, message: 'bad token' }, ListAuthError],
     [{ code: 403, errors: [{ reason: 'insufficientPermissions' }], message: 'no scope' }, ListAuthError],
+    [{ code: 403, response: { data: { error: { errors: [{ reason: 'rateLimitExceeded' }] } } }, message: 'slow' }, RateLimited],
   ])('turns %j into a typed error', async (err, type) => {
     youtubeApi.playlistItems.list.mockRejectedValue(err);
     await expect(new YoutubeProvider().listPosts('UCabc', 'tok', since)).rejects.toBeInstanceOf(type);
@@ -235,12 +244,12 @@ describe('Pinterest listPosts', () => {
     expect(r.posts.map((p) => [p.platformPostId, p.mediaType])).toEqual([['p3', 'image'], ['p2', 'video']]);
     expect(r.posts[0]).toMatchObject({ url: 'https://www.pinterest.com/pin/p3/', content: 'Pin\n\nAbout', thumbnail: 'https://i/p3.jpg' });
     expect(r.posts[1].thumbnail).toBe('https://i/p2.jpg');
-    expect(r.next).toBeUndefined(); // an older pin was on the page
+    expect(r.next).toBe('BM'); // a page with anything in range asks for the next one
   });
 
-  it('follows the bookmark while every pin is in range', async () => {
-    global.fetch = reply({ items: items.slice(0, 2), bookmark: 'BM' }) as any;
-    expect((await new PinterestProvider().listPosts('me', 'tok', since)).next).toBe('BM');
+  it('ends the listing on a page with nothing in range', async () => {
+    global.fetch = reply({ items: [items[2]], bookmark: 'BM' }) as any;
+    expect(await new PinterestProvider().listPosts('me', 'tok', since)).toEqual({ posts: [], next: undefined });
   });
 
   it.each([[429, RateLimited], [401, ListAuthError]])('answers %i with a typed error', async (status, type) => {

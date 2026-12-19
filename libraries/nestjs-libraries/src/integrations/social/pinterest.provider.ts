@@ -1,3 +1,4 @@
+import { ListPostsResult, ExternalPostItem, listGet } from '@gitroom/nestjs-libraries/integrations/external-posts';
 import {
   AnalyticsData,
   AuthTokenDetails,
@@ -624,6 +625,28 @@ export class PinterestProvider
         { label: 'Saves', data: [] as any[] },
       ]
     );
+  }
+
+  syncIntervalMinutes = 360;
+
+  // The account's pins, newest first (Pinterest's order), `cursor` being Pinterest's bookmark.
+  async listPosts(id: string, accessToken: string, since: Date, cursor?: string): Promise<ListPostsResult> {
+    const json = await listGet(`https://api.pinterest.com/v5/pins?page_size=100${cursor ? `&bookmark=${encodeURIComponent(cursor)}` : ''}`, {
+      Authorization: `Bearer ${accessToken}`,
+    });
+    const all: any[] = json.items ?? [];
+    const posts = all
+      .filter((pin) => new Date(pin.created_at) >= since)
+      .map((pin): ExternalPostItem => ({
+        platformPostId: String(pin.id),
+        url: `https://www.pinterest.com/pin/${pin.id}/`,
+        content: [pin.title, pin.description].filter(Boolean).join('\n\n'),
+        mediaType: pin.media?.media_type === 'video' ? 'video' : pin.media?.media_type === 'multiple_images' ? 'carousel' : 'image',
+        thumbnail: pin.media?.images?.['600x']?.url ?? pin.media?.cover_image_url,
+        publishedAt: new Date(pin.created_at),
+      }));
+    // Pinterest lists newest first (not yet confirmed on a real account), so a page with nothing in range ends the listing.
+    return { posts, next: posts.length > 0 ? json.bookmark ?? undefined : undefined };
   }
 
   async postAnalytics(

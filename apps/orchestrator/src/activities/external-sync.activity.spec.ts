@@ -11,14 +11,14 @@ import { OVERLAP_MS } from './external-sync.activity';
 const post = (id: string, at = new Date('2026-12-01T00:00:00Z')): ExternalPostItem => ({ platformPostId: id, content: id, publishedAt: at });
 const channel = (over: Record<string, unknown> = {}) => ({ id: 'ch1', internalId: 'ig1', token: 'tok', providerIdentifier: 'instagram', deletedAt: null as Date | null, disabled: false, refreshNeeded: false, inBetweenSteps: false, tokenExpiration: null as Date | null, ...over });
 
-function setup(opts: { integration?: any; sync?: any; listPosts?: jest.Mock | null; interval?: number } = {}) {
+function setup(opts: { integration?: any; sync?: any; listPosts?: jest.Mock | null; interval?: number; refreshToken?: jest.Mock } = {}) {
   const listPosts = opts.listPosts === null ? undefined : opts.listPosts ?? jest.fn().mockResolvedValue({ posts: [post('a')] });
   const repo = { getSync: jest.fn().mockResolvedValue(opts.sync ?? null), saveSync: jest.fn(), listSyncCandidates: jest.fn().mockResolvedValue([]), upsertPosts: jest.fn(async (_o: string, _i: string, p: unknown[]) => p.length) };
-  const integrations = { getIntegrationById: jest.fn().mockResolvedValue('integration' in opts ? opts.integration : channel()) };
-  const manager = { getSocialIntegration: jest.fn().mockReturnValue({ listPosts, syncIntervalMinutes: opts.interval }) };
+  const integrations = { getIntegrationById: jest.fn().mockResolvedValue('integration' in opts ? opts.integration : channel()), createOrUpdateIntegration: jest.fn().mockResolvedValue({}) };
+  const manager = { getSocialIntegration: jest.fn().mockReturnValue({ listPosts, syncIntervalMinutes: opts.interval, refreshToken: opts.refreshToken, oneTimeToken: false }) };
   const sync = { startSync: jest.fn().mockResolvedValue(true) };
   const activity = new ExternalSyncActivity(integrations as any, manager as any, repo as any, sync as any);
-  return { activity, repo, listPosts, manager, sync, check: () => activity.syncChannel({ organizationId: 'org', integrationId: 'ch1', days: 90 }), run: (days = 90) => activity.backfill({ organizationId: 'org', integrationId: 'ch1', days }) };
+  return { activity, repo, listPosts, manager, sync, integrations, check: () => activity.syncChannel({ organizationId: 'org', integrationId: 'ch1', days: 90 }), run: (days = 90) => activity.backfill({ organizationId: 'org', integrationId: 'ch1', days }) };
 }
 const lastSync = (repo: { saveSync: jest.Mock }) => repo.saveSync.mock.calls.at(-1)![1];
 
@@ -274,6 +274,48 @@ describe('syncChannel (the recurring check)', () => {
       listPosts: jest.fn().mockRejectedValue(new Error('x')),
     });
     expect((await slow.check()).sleepMs).toBe(24 * 60 * 2 * MIN);
+  });
+});
+
+describe('syncChannel with an expired token', () => {
+  const expired = (over: Record<string, unknown> = {}) => channel({ tokenExpiration: new Date(Date.now() - 1000), refreshToken: 'refresh-1', name: 'Brand', picture: 'p.jpg', organizationId: 'org', ...over });
+  const fresh = { accessToken: 'new-token', refreshToken: 'refresh-2', expiresIn: 3600 };
+
+  it('asks the provider for a new token, keeps it as a normal refresh does, and reads with it', async () => {
+    const refreshToken = jest.fn().mockResolvedValue(fresh);
+    const t = setup({ integration: expired(), refreshToken });
+    expect(await t.check()).toMatchObject({ status: 'ok', saved: 1 });
+    expect(refreshToken).toHaveBeenCalledWith('refresh-1');
+    expect(t.integrations.createOrUpdateIntegration).toHaveBeenCalledWith(undefined, false, 'org', 'Brand', 'p.jpg', 'social', 'ig1', 'instagram', 'new-token', 'refresh-2', 3600);
+    expect(t.listPosts!.mock.calls[0][1]).toBe('new-token');
+    expect(lastSync(t.repo).status).toBe('ok');
+  });
+
+  it('keeps the stored refresh token when the provider gives none back', async () => {
+    const t = setup({ integration: expired(), refreshToken: jest.fn().mockResolvedValue({ accessToken: 'new-token', refreshToken: '', expiresIn: 3600 }) });
+    await t.check();
+    expect(t.integrations.createOrUpdateIntegration.mock.calls[0][9]).toBe('refresh-1');
+  });
+
+  it.each([
+    ['the provider cannot refresh it', { refreshToken: jest.fn().mockResolvedValue(false) }, {}],
+    ['the provider returns no token', { refreshToken: jest.fn().mockResolvedValue({ accessToken: '' }) }, {}],
+    ['the provider throws', { refreshToken: jest.fn().mockRejectedValue(new Error('invalid_grant')) }, {}],
+    ['there is no refresh token to use', { refreshToken: jest.fn() }, { refreshToken: '' }],
+  ])('changes nothing and records it when %s', async (_n, opts, integration) => {
+    const t = setup({ ...opts, interval: 30, integration: expired(integration) });
+    expect(await t.check()).toMatchObject({ status: 'waiting', sleepMs: 30 * 60_000, note: 'token expired' });
+    expect(lastSync(t.repo).status).toBe('token_expired');
+    expect(t.integrations.createOrUpdateIntegration).not.toHaveBeenCalled();
+    expect(t.listPosts).not.toHaveBeenCalled();
+  });
+
+  it('does not touch the token while it is still valid', async () => {
+    const refreshToken = jest.fn();
+    const t = setup({ integration: expired({ tokenExpiration: new Date(Date.now() + 3600_000) }), refreshToken });
+    await t.check();
+    expect(refreshToken).not.toHaveBeenCalled();
+    expect(t.listPosts!.mock.calls[0][1]).toBe('tok');
   });
 });
 

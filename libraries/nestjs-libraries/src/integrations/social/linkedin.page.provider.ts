@@ -1,3 +1,4 @@
+import { ListPostsResult, ExternalPostItem, listGet } from '@gitroom/nestjs-libraries/integrations/external-posts';
 import {
   AnalyticsData,
   AuthTokenDetails,
@@ -462,6 +463,36 @@ export class LinkedinPageProvider
       ],
       percentageChange: 5,
     }));
+  }
+
+  syncIntervalMinutes = 360;
+
+  // The organization's posts through LinkedIn's posts API, `cursor` being the offset of the next page. LinkedIn orders them by last
+  // change, not by date, so a page with nothing in range (not one old post) ends the listing. Paging by `start` and `count` is as
+  // the posts API documents it and has not been run against a real page yet.
+  async listPosts(id: string, accessToken: string, since: Date, cursor?: string): Promise<ListPostsResult> {
+    const start = Number(cursor) || 0;
+    const json = await listGet(
+      `https://api.linkedin.com/rest/posts?author=${encodeURIComponent(`urn:li:organization:${id}`)}&q=author&count=50&start=${start}&sortBy=LAST_MODIFIED`,
+      { Authorization: `Bearer ${accessToken}`, 'LinkedIn-Version': '202601', 'X-Restli-Protocol-Version': '2.0.0' }
+    );
+    const all: any[] = json.elements ?? [];
+    const posts = all
+      .filter((p) => p.lifecycleState === 'PUBLISHED' && new Date(p.publishedAt ?? p.createdAt) >= since)
+      .map((p): ExternalPostItem => {
+        const swapped = String(p.id).includes(':share:') ? String(p.id).replace(':share:', ':ugcPost:') : String(p.id).replace(':ugcPost:', ':share:');
+        const media = p.content?.media?.id ? String(p.content.media.id) : '';
+        return {
+          platformPostId: String(p.id),
+          altIds: [swapped],
+          url: `https://www.linkedin.com/feed/update/${p.id}`,
+          content: p.commentary ?? '',
+          mediaType: p.content?.multiImage ? 'carousel' : media.includes(':video:') ? 'video' : media ? 'image' : p.content?.article ? 'link' : 'text',
+          publishedAt: new Date(p.publishedAt ?? p.createdAt),
+        };
+      });
+    const anyInRange = all.some((p) => new Date(p.publishedAt ?? p.createdAt) >= since);
+    return { posts, next: all.length === 50 && anyInRange ? String(start + 50) : undefined };
   }
 
   async postAnalytics(

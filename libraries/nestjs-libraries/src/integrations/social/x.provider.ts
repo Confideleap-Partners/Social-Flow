@@ -1,3 +1,4 @@
+import { ListPostsResult, ExternalPostItem, ListAuthError, countMetric, listErrorFrom } from '@gitroom/nestjs-libraries/integrations/external-posts';
 import { TweetV2, TwitterApi, UserV2 } from 'twitter-api-v2';
 import { createHmac, randomBytes } from 'crypto';
 import { parseFragment } from 'parse5';
@@ -1563,6 +1564,56 @@ export class XProvider extends SocialAbstract implements SocialProvider {
       console.log(err);
     }
     return [];
+  }
+
+  // Reading posts costs on X, so a day between checks.
+  syncIntervalMinutes = 1440;
+
+  async listPosts(id: string, accessToken: string, since: Date, cursor?: string): Promise<ListPostsResult> {
+    // The sync was switched on for X on purpose, so a read that is switched off is said out loud (an error on the sync row), not an empty list.
+    if (process.env.DISABLE_X_ANALYTICS) throw new ListAuthError('Reading X posts is switched off (DISABLE_X_ANALYTICS)');
+    const [accessTokenSplit, accessSecretSplit] = accessToken.split(':');
+    const client = new TwitterApi({
+      appKey: process.env.X_API_KEY!,
+      appSecret: process.env.X_API_SECRET!,
+      accessToken: accessTokenSplit,
+      accessSecret: accessSecretSplit,
+    });
+    try {
+      const page = await client.v2.userTimeline(id, {
+        'tweet.fields': ['created_at', 'public_metrics', 'attachments'],
+        expansions: ['attachments.media_keys'],
+        'media.fields': ['type', 'preview_image_url', 'url'],
+        exclude: ['replies', 'retweets'],
+        start_time: since.toISOString(),
+        max_results: 100,
+        ...(cursor ? { pagination_token: cursor } : {}),
+      });
+      const media = new Map((page.data.includes?.media ?? []).map((m) => [m.media_key, m]));
+      const posts = (page.data.data ?? []).map((tweet): ExternalPostItem => {
+        const first = media.get(tweet.attachments?.media_keys?.[0] ?? '');
+        const at = new Date(tweet.created_at!);
+        const m = tweet.public_metrics;
+        return {
+          platformPostId: tweet.id,
+          url: `https://x.com/i/status/${tweet.id}`,
+          content: tweet.text,
+          mediaType: (tweet.attachments?.media_keys?.length ?? 0) > 1 ? 'carousel' : first?.type === 'photo' ? 'image' : first ? 'video' : 'text',
+          thumbnail: first?.preview_image_url ?? first?.url,
+          publishedAt: at,
+          metrics: [
+            ...countMetric('Likes', m?.like_count, at),
+            ...countMetric('Replies', m?.reply_count, at),
+            ...countMetric('Retweets', m?.retweet_count, at),
+            ...countMetric('Impressions', m?.impression_count, at),
+            ...countMetric('Bookmarks', m?.bookmark_count, at),
+          ],
+        };
+      });
+      return { posts, next: page.meta?.next_token };
+    } catch (err: any) {
+      throw listErrorFrom(err?.code, err?.message ?? 'X request failed', !!err?.rateLimitError);
+    }
   }
 
   async postAnalytics(

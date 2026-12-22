@@ -1,6 +1,6 @@
 import { IUploadProvider } from './upload.interface';
 import { mkdirSync, unlink } from 'fs';
-import { writeUploadAtomically } from './atomic.local.write';
+import { purgeExpiredUploadParts, writeUploadAtomically } from './atomic.local.write';
 import { isSafePublicHttpsUrl } from '@gitroom/nestjs-libraries/dtos/webhooks/webhook.url.validator';
 import { ssrfSafeDispatcher } from '@gitroom/nestjs-libraries/dtos/webhooks/ssrf.safe.dispatcher';
 import { parseDataUrl } from '@gitroom/nestjs-libraries/upload/data.url';
@@ -22,7 +22,20 @@ const LOCAL_STORAGE_ALLOWED_MIME = new Set<string>([
   'audio/ogg',
 ]);
 export class LocalStorage implements IUploadProvider {
+  private nextUploadCleanup = 0;
+
   constructor(private uploadDirectory: string) {}
+
+  private cleanAbandonedParts() {
+    const now = Date.now();
+    if (now < this.nextUploadCleanup) return;
+    this.nextUploadCleanup = now + 60 * 60 * 1000;
+    try {
+      purgeExpiredUploadParts(this.uploadDirectory, now);
+    } catch (error) {
+      console.error('Local upload temporary file cleanup failed:', error);
+    }
+  }
 
   async uploadSimple(path: string) {
     const dataUrl = path.startsWith('data:') ? parseDataUrl(path) : null;
@@ -69,6 +82,7 @@ export class LocalStorage implements IUploadProvider {
     const filePath = `${dir}/${randomName}.${findExtension}`;
     const publicPath = `${innerPath}/${randomName}.${findExtension}`;
     // Logic to save the file to the filesystem goes here
+    this.cleanAbandonedParts();
     writeUploadAtomically(filePath, body);
 
     return process.env.FRONTEND_URL + '/uploads' + publicPath;
@@ -100,6 +114,7 @@ export class LocalStorage implements IUploadProvider {
       const filePath = `${dir}/${randomName}${safeExt}`;
       const publicPath = `${innerPath}/${randomName}${safeExt}`;
 
+      this.cleanAbandonedParts();
       writeUploadAtomically(filePath, file.buffer);
 
       return {

@@ -1,5 +1,6 @@
 import { IUploadProvider } from './upload.interface';
-import { mkdirSync, unlink, writeFileSync } from 'fs';
+import { mkdirSync, unlink } from 'fs';
+import { writeUploadAtomically } from './atomic.local.write';
 import { isSafePublicHttpsUrl } from '@gitroom/nestjs-libraries/dtos/webhooks/webhook.url.validator';
 import { ssrfSafeDispatcher } from '@gitroom/nestjs-libraries/dtos/webhooks/ssrf.safe.dispatcher';
 import { parseDataUrl } from '@gitroom/nestjs-libraries/upload/data.url';
@@ -34,7 +35,7 @@ export class LocalStorage implements IUploadProvider {
         throw new Error('Unsafe URL');
       }
       const loadImage = await fetch(path, {
-        // @ts-ignore — undici option, not in lib.dom fetch types
+        // @ts-ignore â€” undici option, not in lib.dom fetch types
         dispatcher: ssrfSafeDispatcher,
       });
       body = Buffer.from(await loadImage.arrayBuffer());
@@ -68,7 +69,7 @@ export class LocalStorage implements IUploadProvider {
     const filePath = `${dir}/${randomName}.${findExtension}`;
     const publicPath = `${innerPath}/${randomName}.${findExtension}`;
     // Logic to save the file to the filesystem goes here
-    writeFileSync(filePath, body);
+    writeUploadAtomically(filePath, body);
 
     return process.env.FRONTEND_URL + '/uploads' + publicPath;
   }
@@ -99,7 +100,7 @@ export class LocalStorage implements IUploadProvider {
       const filePath = `${dir}/${randomName}${safeExt}`;
       const publicPath = `${innerPath}/${randomName}${safeExt}`;
 
-      writeFileSync(filePath, file.buffer);
+      writeUploadAtomically(filePath, file.buffer);
 
       return {
         filename: `${randomName}${safeExt}`,

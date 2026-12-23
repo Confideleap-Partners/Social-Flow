@@ -317,6 +317,13 @@ export class IntegrationService {
     return this._integrationRepository.updateNameAndUrl(id, name, url);
   }
 
+  getActiveByInternalId(providerIdentifier: string, internalId: string) {
+    return this._integrationRepository.getActiveByInternalId(
+      providerIdentifier,
+      internalId
+    );
+  }
+
   getIntegrationById(org: string, id: string) {
     return this._integrationRepository.getIntegrationById(org, id);
   }

@@ -61,6 +61,8 @@ const PUBLIC_API_ALLOWED_MIME = new Set<string>([
   'video/mp4',
 ]);
 import * as Sentry from '@sentry/nestjs';
+import { InstagramStandaloneProvider } from '@gitroom/nestjs-libraries/integrations/social/instagram.standalone.provider';
+import { InstagramReplyDto } from '@gitroom/nestjs-libraries/dtos/integrations/instagram.reply.dto';
 import {
   socialIntegrationList,
   IntegrationManager,
@@ -401,6 +403,79 @@ export class PublicIntegrationsController {
       throw new HttpException({ msg: 'Post not found' }, 404);
     }
     return post;
+  }
+
+  // Instagram comment-to-DM. SocialFlow decides what to send; this only holds the token.
+  @Post('/integrations/:id/instagram/subscribe')
+  subscribeInstagram(
+    @GetOrgFromRequest() org: Organization,
+    @Param('id') id: string
+  ) {
+    return this.instagramCall(org.id, id, (provider, integration) =>
+      provider.subscribeCommentWebhooks(
+        integration.internalId,
+        integration.token
+      )
+    );
+  }
+
+  @Post('/integrations/:id/instagram/private-reply')
+  instagramPrivateReply(
+    @GetOrgFromRequest() org: Organization,
+    @Param('id') id: string,
+    @Body() body: InstagramReplyDto
+  ) {
+    return this.instagramCall(org.id, id, (provider, integration) =>
+      provider.sendPrivateReply(
+        integration.internalId,
+        integration.token,
+        body.commentId,
+        body.message
+      )
+    );
+  }
+
+  @Post('/integrations/:id/instagram/comment-reply')
+  instagramCommentReply(
+    @GetOrgFromRequest() org: Organization,
+    @Param('id') id: string,
+    @Body() body: InstagramReplyDto
+  ) {
+    return this.instagramCall(org.id, id, (provider, integration) =>
+      provider.replyToComment(integration.token, body.commentId, body.message)
+    );
+  }
+
+  private async instagramCall(
+    orgId: string,
+    id: string,
+    call: (
+      provider: InstagramStandaloneProvider,
+      integration: { internalId: string; token: string }
+    ) => Promise<unknown>
+  ) {
+    Sentry.metrics.count('public_api-request', 1);
+    const integration = await this._integrationService.getIntegrationById(
+      orgId,
+      id
+    );
+    if (integration?.providerIdentifier !== 'instagram-standalone') {
+      throw new HttpException({ msg: 'Instagram channel not found' }, 404);
+    }
+    try {
+      await call(
+        this._integrationManager.getSocialIntegration(
+          'instagram-standalone'
+        ) as unknown as InstagramStandaloneProvider,
+        integration
+      );
+    } catch (err: any) {
+      throw new HttpException(
+        { msg: err?.message || 'Instagram request failed' },
+        err?.status === 429 ? 429 : err?.status < 500 ? 422 : 502
+      );
+    }
+    return { success: true };
   }
 
   // Pure proxy for the platform comments of a published post: the stored

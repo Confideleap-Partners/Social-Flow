@@ -17,6 +17,7 @@ import { Integration } from '@prisma/client';
 import { Rules } from '@gitroom/nestjs-libraries/chat/rules.description.decorator';
 
 const instagramProvider = new InstagramProvider();
+import { instagramGraphPost } from '@gitroom/nestjs-libraries/integrations/social/instagram.graph';
 
 @Rules(
   "Instagram should have at least one attachment, if it's a story, it can have only one picture"
@@ -34,6 +35,10 @@ export class InstagramStandaloneProvider
     'instagram_business_content_publish',
     'instagram_business_manage_comments',
     'instagram_business_manage_insights',
+    // Behind a flag: asking for it before Meta approves it breaks connects for accounts without an app role.
+    ...(process.env.INSTAGRAM_DM_AUTOMATION === 'true'
+      ? ['instagram_business_manage_messages']
+      : []),
   ];
     override maxConcurrentJob = 200; // Instagram standalone has stricter limits
   dto = InstagramDto;
@@ -297,6 +302,34 @@ export class InstagramStandaloneProvider
       id,
       accessToken,
       'graph.instagram.com'
+    );
+  }
+
+  subscribeCommentWebhooks(accountId: string, accessToken: string) {
+    return instagramGraphPost(
+      `${accountId}/subscribed_apps?subscribed_fields=comments`,
+      accessToken
+    );
+  }
+
+  // The DM a commenter gets. Meta allows one per comment, within 7 days of it.
+  sendPrivateReply(
+    accountId: string,
+    accessToken: string,
+    commentId: string,
+    message: string
+  ) {
+    return instagramGraphPost(`${accountId}/messages`, accessToken, {
+      recipient: { comment_id: commentId },
+      message: { text: message },
+    });
+  }
+
+  replyToComment(accessToken: string, commentId: string, message: string) {
+    return instagramGraphPost(
+      `${encodeURIComponent(commentId)}/replies`,
+      accessToken,
+      { message }
     );
   }
 

@@ -439,6 +439,19 @@ export class IntegrationRepository {
     });
   }
 
+  // Cross-org on purpose: a Meta webhook only names the platform account.
+  getActiveByInternalId(providerIdentifier: string, internalId: string) {
+    return this._integration.model.integration.findMany({
+      where: {
+        providerIdentifier,
+        internalId,
+        deletedAt: null,
+        disabled: false,
+      },
+      select: { id: true, organizationId: true },
+    });
+  }
+
   getIntegrationById(org: string, id: string) {
     return this._integration.model.integration.findFirst({
       where: {

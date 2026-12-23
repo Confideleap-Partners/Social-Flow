@@ -5,6 +5,7 @@ import {
   Controller,
   Delete,
   Get,
+  Headers,
   HttpException,
   NotFoundException,
   Param,
@@ -20,7 +21,7 @@ import {
   CustomFileValidationPipe,
   getMaxSize,
 } from '@gitroom/nestjs-libraries/upload/custom.upload.validation';
-import { ApiTags } from '@nestjs/swagger';
+import { ApiHeader, ApiTags } from '@nestjs/swagger';
 import { GetOrgFromRequest } from '@gitroom/nestjs-libraries/user/org.from.request';
 import { Organization } from '@prisma/client';
 import { IntegrationService } from '@gitroom/nestjs-libraries/database/prisma/integrations/integration.service';
@@ -32,6 +33,8 @@ import { SetsService } from '@gitroom/nestjs-libraries/database/prisma/sets/sets
 import { SetsDto } from '@gitroom/nestjs-libraries/dtos/sets/sets.dto';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { UploadFactory } from '@gitroom/nestjs-libraries/upload/upload.factory';
+import { CloudflareStorage } from '@gitroom/nestjs-libraries/upload/cloudflare.storage';
+import { UploadRequestConflict } from '@gitroom/nestjs-libraries/upload/r2.upload.request';
 import { MediaService } from '@gitroom/nestjs-libraries/database/prisma/media/media.service';
 import { GetPostsDto } from '@gitroom/nestjs-libraries/dtos/posts/get.posts.dto';
 import { ChangePostStatusDto } from '@gitroom/nestjs-libraries/dtos/posts/change.post.status.dto';
@@ -120,6 +123,50 @@ export class PublicIntegrationsController {
       getFile.originalname,
       getFile.path
     );
+  }
+
+  @Post('/upload/recoverable')
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: true,
+    description: 'Reuse the same key and file bytes to retry a Cloudflare R2 upload.',
+  })
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: getMaxSize('video/mp4') } })
+  )
+  @UsePipes(new CustomFileValidationPipe())
+  async uploadRecoverable(
+    @GetOrgFromRequest() org: Organization,
+    @UploadedFile('file') file: Express.Multer.File,
+    @Headers('idempotency-key') key?: string
+  ) {
+    Sentry.metrics.count('public_api-request', 1);
+    if (!file) {
+      throw new HttpException({ msg: 'No file provided' }, 400);
+    }
+
+    if (!key || !/^[A-Za-z0-9._:-]{8,128}$/.test(key)) {
+      throw new HttpException('Invalid Idempotency-Key', 400);
+    }
+    if (!(this.storage instanceof CloudflareStorage)) {
+      throw new HttpException('Keyed uploads require Cloudflare R2 storage', 501);
+    }
+    try {
+      const request = await this.storage.prepareUploadRequest(
+        org.id,
+        key,
+        file
+      );
+      return await this._mediaService.saveR2UploadRequest(org.id, request);
+    } catch (error) {
+      if (error instanceof UploadRequestConflict) {
+        throw new HttpException(
+          'The upload request conflicts with an existing asset',
+          409
+        );
+      }
+      throw error;
+    }
   }
 
   @Post('/upload-from-url')

@@ -9,6 +9,11 @@ import axios from 'axios';
 import { isSafePublicHttpsUrl } from '@gitroom/nestjs-libraries/dtos/webhooks/webhook.url.validator';
 import { ssrfSafeDispatcher } from '@gitroom/nestjs-libraries/dtos/webhooks/ssrf.safe.dispatcher';
 import { parseDataUrl } from '@gitroom/nestjs-libraries/upload/data.url';
+import {
+  mediaUploadIdentity,
+  R2UploadRequest,
+  writeR2Upload,
+} from './r2.upload.request';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { fileTypeFromBuffer } = require('file-type');
 
@@ -152,6 +157,35 @@ class CloudflareStorage implements IUploadProvider {
       console.error('Error uploading file to Cloudflare R2:', err);
       throw err;
     }
+  }
+
+  async prepareUploadRequest(
+    orgId: string,
+    key: string,
+    file: Express.Multer.File
+  ): Promise<R2UploadRequest> {
+    const detected = await fileTypeFromBuffer(file.buffer);
+    if (!detected || !ALLOWED_MIME_TYPES.has(detected.mime)) {
+      throw new Error('Unsupported file type.');
+    }
+
+    const { id, digest } = mediaUploadIdentity(orgId, key, file.buffer);
+    const name = `upload-${id}.${detected.ext}`;
+    return {
+      id,
+      digest,
+      name,
+      path: `${this._uploadUrl}/${name}`,
+      store: () =>
+        writeR2Upload(
+          this._client,
+          this._bucketName,
+          name,
+          file.buffer,
+          detected.mime,
+          digest
+        ),
+    };
   }
 
   // Implement the removeFile method from IUploadProvider

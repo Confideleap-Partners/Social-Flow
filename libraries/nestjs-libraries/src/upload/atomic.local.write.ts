@@ -22,7 +22,13 @@ export function writeUploadAtomically(destination: string, bytes: Buffer): void 
 /** Only collect abandoned temporary files in the dated local upload tree. */
 export function purgeExpiredUploadParts(root: string, now = Date.now()): void {
   const walk = (directory: string, depth: number): void => {
-    const entries = readdirSync(directory, { withFileTypes: true, throwIfNoEntry: false }) ?? [];
+    let entries: ReturnType<typeof readdirSync>;
+    try {
+      entries = readdirSync(directory, { withFileTypes: true });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw error;
+    }
     for (const entry of entries) {
       const name = entry.name;
       const path = join(directory, name);

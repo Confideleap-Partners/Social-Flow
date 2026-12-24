@@ -8,6 +8,8 @@ dayjs.extend(utc);
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from '@gitroom/orchestrator/app.module';
 import * as dns from 'node:dns';
+import { traceConsole } from '@gitroom/nestjs-libraries/trace/trace';
+traceConsole();
 dns.setDefaultResultOrder('ipv4first');
 
 async function bootstrap() {

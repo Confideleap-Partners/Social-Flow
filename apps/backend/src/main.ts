@@ -10,6 +10,7 @@ Runtime.install({ shutdownSignals: [] });
 process.env.TZ = 'UTC';
 
 import cookieParser from 'cookie-parser';
+import { traceRequests } from '@gitroom/nestjs-libraries/trace/trace';
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
@@ -47,6 +48,9 @@ async function start() {
       ],
     },
   });
+
+  // First, so everything logged while serving a request carries its ids.
+  app.use(traceRequests('postiz-api'));
 
   await startMcp(app);
 

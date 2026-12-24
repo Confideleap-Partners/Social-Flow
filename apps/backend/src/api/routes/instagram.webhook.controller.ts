@@ -17,6 +17,7 @@ import {
   parseCommentEvents,
   verifyMetaSignature,
 } from '@gitroom/nestjs-libraries/integrations/social/instagram.webhook';
+import { traceHeaders } from '@gitroom/nestjs-libraries/trace/trace';
 
 // Meta calls this for new comments; each one is passed on to SocialFlow, signed
 // like the global publish webhook. A failed pass-on answers 502 so Meta redelivers
@@ -114,6 +115,7 @@ export class InstagramWebhookController {
         const response = await fetch(url, {
           method: 'POST',
           headers: {
+            ...traceHeaders(),
             'Content-Type': 'application/json',
             'X-SocialFlow-Signature': `t=${ts},v1=${v1}`,
           },

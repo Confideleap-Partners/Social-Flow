@@ -27,6 +27,18 @@ function loadTs(file) {
   return runtime.exports;
 }
 
+// Builds the same R2UploadRequest shape as CloudflareStorage.prepareUploadRequest
+// (libraries/nestjs-libraries/src/upload/cloudflare.storage.ts): id/digest come from
+// mediaUploadIdentity, name is the R2 object key, and path is the public upload URL
+// (CLOUDFLARE_BUCKET_URL + '/' + name) -- a field MediaRepository.saveR2UploadRequest
+// writes unconditionally (media.repository.ts:29), so it must always be present.
+function buildUploadRequest({ mediaUploadIdentity, orgId, keySeed, namePrefix, uploadUrl, body }) {
+  const { id, digest } = mediaUploadIdentity(orgId, keySeed, body);
+  const name = `${namePrefix}upload-${id}.png`;
+  return { id, digest, name, path: `${uploadUrl}/${name}` };
+}
+module.exports = { buildUploadRequest };
+
 async function main() {
   const phase = process.env.ZD204_PHASE;
   const { S3Client, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command } = repoRequire('@aws-sdk/client-s3');
@@ -51,11 +63,11 @@ async function main() {
   const orgId = process.env.ZD204_ORG_ID;
   const keySeed = process.env.ZD204_KEY_SEED;
   const namePrefix = process.env.ZD204_NAME_PREFIX;
+  const uploadUrl = process.env.CLOUDFLARE_BUCKET_URL;
   const bytes = Buffer.from('synthetic zd204 sf04 live restart test bytes');
-  const name = (id) => `${namePrefix}upload-${id}.png`;
   const build = (body = bytes) => {
-    const { id, digest } = mediaUploadIdentity(orgId, keySeed, body);
-    return { id, digest, name: name(id), store: () => writeR2Upload(client, bucket, name(id), body, 'image/png', digest) };
+    const req = buildUploadRequest({ mediaUploadIdentity, orgId, keySeed, namePrefix, uploadUrl, body });
+    return { ...req, store: () => writeR2Upload(client, bucket, req.name, body, 'image/png', req.digest) };
   };
 
   const db = new PrismaService();
@@ -125,4 +137,4 @@ async function main() {
   }
 }
 
-main();
+if (require.main === module) main();

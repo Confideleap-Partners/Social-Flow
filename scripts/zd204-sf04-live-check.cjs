@@ -22,7 +22,7 @@ const PREFIX = '__programme204-tests__/sf04/';
 function redactedEnv() {
   const required = [
     'CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_ACCESS_KEY', 'CLOUDFLARE_SECRET_ACCESS_KEY',
-    'CLOUDFLARE_REGION', 'CLOUDFLARE_BUCKETNAME',
+    'CLOUDFLARE_REGION', 'CLOUDFLARE_BUCKETNAME', 'CLOUDFLARE_BUCKET_URL',
   ];
   for (const key of required) assert.ok(process.env[key], `${key} must already be set in this environment`);
   assert.ok(process.env.ZD204_TEST_DATABASE_URL, 'ZD204_TEST_DATABASE_URL (isolated test DB) must be set');

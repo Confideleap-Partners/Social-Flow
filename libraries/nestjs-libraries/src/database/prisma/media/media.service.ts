@@ -1,4 +1,5 @@
 import { HttpException, Injectable } from '@nestjs/common';
+import { R2UploadRequest } from '@gitroom/nestjs-libraries/upload/r2.upload.request';
 import { MediaRepository } from '@gitroom/nestjs-libraries/database/prisma/media/media.repository';
 import { OpenaiService } from '@gitroom/nestjs-libraries/openai/openai.service';
 import { generationError } from '@gitroom/nestjs-libraries/openai/generation.error';
@@ -63,6 +64,10 @@ export class MediaService {
 
   saveFile(org: string, fileName: string, filePath: string, originalName?: string) {
     return this._mediaRepository.saveFile(org, fileName, filePath, originalName);
+  }
+
+  saveR2UploadRequest(org: string, request: R2UploadRequest) {
+    return this._mediaRepository.saveR2UploadRequest(org, request);
   }
 
   getMedia(org: string, page: number, search?: string) {

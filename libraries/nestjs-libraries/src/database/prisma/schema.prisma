@@ -29,6 +29,7 @@ model Organization {
   github              GitHub[]
   Integration         Integration[]
   media               Media[]
+  mediaUploadRequests MediaUploadRequest[]
   buyerOrganization   MessagesGroup[]
   notifications       Notifications[]
   plugs               Plugs[]
@@ -208,6 +209,19 @@ model Star {
   updatedAt  DateTime @updatedAt
 
   @@unique([login, date])
+}
+
+model MediaUploadRequest {
+  id             String       @id
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  digest         String
+  name           String
+  path           String
+  createdAt      DateTime     @default(now())
+  completedAt    DateTime?
+
+  @@index([organizationId])
 }
 
 model Media {

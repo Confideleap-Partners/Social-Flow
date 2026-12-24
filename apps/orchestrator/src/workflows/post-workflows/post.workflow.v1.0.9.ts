@@ -4,6 +4,7 @@ import {
   ApplicationFailure,
   startChild,
   proxyActivities,
+  patched,
   sleep,
   defineSignal,
   setHandler,
@@ -126,7 +127,12 @@ export async function postWorkflowV109({
 
   const { checkPostStatus } = proxyCheckTaskQueue(taskQueue);
 
-  const { postComment } = proxyCommentTaskQueue(taskQueue);
+  // Preserve the command options recorded for executions that have already
+  // scheduled comment activities. New executions cannot retry a provider
+  // write whose acknowledgment may have been lost.
+  const { postComment } = patched('zd204-comment-single-attempt')
+    ? proxyMutationTaskQueue(taskQueue)
+    : proxyCommentTaskQueue(taskQueue);
 
   const { postSocialPending, finalizePost } = proxyMutationTaskQueue(taskQueue);
 

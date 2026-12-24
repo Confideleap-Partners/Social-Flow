@@ -41,24 +41,14 @@ module.exports = { buildUploadRequest };
 
 async function main() {
   const phase = process.env.ZD204_PHASE;
-  const { S3Client, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command } = repoRequire('@aws-sdk/client-s3');
+  const { GetObjectCommand, HeadObjectCommand } = repoRequire('@aws-sdk/client-s3');
+  const { createS3Client } = require('./zd204-sf04-client.cjs');
   const { PrismaService, PrismaRepository } = loadTs(path.join(library, 'database/prisma/prisma.service.ts'));
   const { MediaRepository } = loadTs(path.join(library, 'database/prisma/media/media.repository.ts'));
   const { mediaUploadIdentity, writeR2Upload, UploadRequestConflict } = loadTs(path.join(library, 'upload/r2.upload.request.ts'));
 
-  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
   const bucket = process.env.CLOUDFLARE_BUCKETNAME;
-  const endpoint = `https://${accountId}.r2.cloudflarestorage.com`;
-  const client = new S3Client({
-    endpoint,
-    region: process.env.CLOUDFLARE_REGION || 'auto',
-    credentials: {
-      accessKeyId: process.env.CLOUDFLARE_ACCESS_KEY,
-      secretAccessKey: process.env.CLOUDFLARE_SECRET_ACCESS_KEY,
-    },
-    maxAttempts: 1,
-    requestChecksumCalculation: 'WHEN_REQUIRED',
-  });
+  const client = createS3Client(process.env, repoRequire);
 
   const orgId = process.env.ZD204_ORG_ID;
   const keySeed = process.env.ZD204_KEY_SEED;

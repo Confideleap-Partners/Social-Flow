@@ -20,11 +20,16 @@ const { randomUUID } = require('node:crypto');
 const PREFIX = '__programme204-tests__/sf04/';
 
 function redactedEnv() {
-  const required = [
-    'CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_ACCESS_KEY', 'CLOUDFLARE_SECRET_ACCESS_KEY',
-    'CLOUDFLARE_REGION', 'CLOUDFLARE_BUCKETNAME', 'CLOUDFLARE_BUCKET_URL',
-  ];
+  // ZD204_FAKE_S3=1 is a dry-run-only switch (never set by run-sf04-check.ps1) that swaps
+  // the real R2 client for an in-process file-backed fake, to catch setup/wiring errors
+  // without real credentials or network calls. A run with it set is NOT acceptance evidence.
+  const fake = process.env.ZD204_FAKE_S3 === '1';
+  const required = fake
+    ? ['CLOUDFLARE_BUCKETNAME', 'CLOUDFLARE_BUCKET_URL']
+    : ['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_ACCESS_KEY', 'CLOUDFLARE_SECRET_ACCESS_KEY',
+       'CLOUDFLARE_REGION', 'CLOUDFLARE_BUCKETNAME', 'CLOUDFLARE_BUCKET_URL'];
   for (const key of required) assert.ok(process.env[key], `${key} must already be set in this environment`);
+  if (fake) assert.ok(process.env.ZD204_FAKE_S3_DIR, 'ZD204_FAKE_S3_DIR must be set when ZD204_FAKE_S3=1');
   assert.ok(process.env.ZD204_TEST_DATABASE_URL, 'ZD204_TEST_DATABASE_URL (isolated test DB) must be set');
   assert.notEqual(
     process.env.ZD204_TEST_DATABASE_URL, process.env.DATABASE_URL,
@@ -59,10 +64,24 @@ function runPhase(phase, extra) {
 }
 
 async function main() {
+  if (process.env.ZD204_FAKE_S3 === '1') {
+    console.log('NOTE: ZD204_FAKE_S3=1 -- this is a setup/wiring dry run against a file-backed fake S3. It is NOT ZD-SF-04 acceptance evidence.');
+  }
   const orgId = `zd204-sf04-live-${randomUUID()}`;
   const keySeed = randomUUID();
   const namePrefix = `${PREFIX}${randomUUID()}/`;
   const common = { ZD204_ORG_ID: orgId, ZD204_KEY_SEED: keySeed, ZD204_NAME_PREFIX: namePrefix };
+
+  // MediaUploadRequest.organizationId and Media.organizationId are required foreign keys
+  // (schema.prisma: MediaUploadRequest_organizationId_fkey) -- the worker never creates
+  // Organization rows itself (it isn't the app's signup flow), so the harness must, in the
+  // isolated test DB only, before any phase runs.
+  {
+    const { PrismaClient } = require(path.join(__dirname, '../node_modules/@prisma/client'));
+    const db = new PrismaClient({ datasources: { db: { url: process.env.ZD204_TEST_DATABASE_URL } } });
+    await db.organization.create({ data: { id: orgId, name: 'ZD204 SF04 Test Org' } });
+    await db.$disconnect();
+  }
 
   console.log('[1/3] interrupt: real PUT to R2, then kill process before DB commit...');
   const interrupted = await runPhase('interrupt', common);
@@ -81,17 +100,9 @@ async function main() {
 
   // Explicit, unswallowed cleanup verification, performed in THIS process against the
   // isolated test DB and the real bucket, independent of what the child claimed.
-  const { S3Client, DeleteObjectCommand, HeadObjectCommand } = require('@aws-sdk/client-s3');
-  const endpoint = `https://${process.env.CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com`;
-  const s3 = new S3Client({
-    endpoint,
-    region: process.env.CLOUDFLARE_REGION || 'auto',
-    credentials: {
-      accessKeyId: process.env.CLOUDFLARE_ACCESS_KEY,
-      secretAccessKey: process.env.CLOUDFLARE_SECRET_ACCESS_KEY,
-    },
-    maxAttempts: 1,
-  });
+  const { DeleteObjectCommand, HeadObjectCommand } = require('@aws-sdk/client-s3');
+  const { createS3Client } = require('./zd204-sf04-client.cjs');
+  const s3 = createS3Client(process.env, (specifier) => require(specifier));
   await s3.send(new DeleteObjectCommand({ Bucket: process.env.CLOUDFLARE_BUCKETNAME, Key: cleanup.name }));
   let headFailedAs404 = false;
   try {
@@ -104,14 +115,20 @@ async function main() {
   s3.destroy();
 
   // Delete the isolated-DB rows this run created, in the isolated DB only, and verify.
+  // MediaUploadRequest.organizationId is a foreign key into Organization (schema.prisma:
+  // MediaUploadRequest_organizationId_fkey) and is never deleted by the app itself, so it
+  // must be deleted here too, before Organization, or the Organization delete fails closed.
   const { PrismaClient } = require(path.join(__dirname, '../node_modules/@prisma/client'));
   const db = new PrismaClient({ datasources: { db: { url: process.env.ZD204_TEST_DATABASE_URL } } });
   await db.media.deleteMany({ where: { id: cleanup.id } });
   const remaining = await db.media.count({ where: { id: cleanup.id } });
+  await db.mediaUploadRequest.deleteMany({ where: { id: cleanup.id } });
+  const requestRemaining = await db.mediaUploadRequest.count({ where: { id: cleanup.id } });
   await db.organization.deleteMany({ where: { id: orgId } });
   const orgRemaining = await db.organization.count({ where: { id: orgId } });
   await db.$disconnect();
   assert.equal(remaining, 0, 'cleanup did not remove the test media row from the isolated test DB');
+  assert.equal(requestRemaining, 0, 'cleanup did not remove the test mediaUploadRequest row from the isolated test DB');
   assert.equal(orgRemaining, 0, 'cleanup did not remove the test organization row from the isolated test DB');
 
   console.log('PASS: ZD-SF-04 items #2 and #7 verified against the live R2 bucket (isolated test DB, prefixed keys, process-restart recovery). Cleanup confirmed.');

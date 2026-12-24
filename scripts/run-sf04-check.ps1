@@ -6,10 +6,17 @@ candidate image zd204-sf04-candidate:ed8e0b2a, using:
 Secrets are only prompted for, held in memory for this process, and unset in
 the finally block. Nothing is printed or written to disk.
 
+The four zd204-sf04-*.cjs script files are mounted read-only from this checkout
+over the image's baked-in copies, so fixes made after the ed8e0b2a image was
+built (the Organization-fk fix, the cleanup fix) take effect without a rebuild.
+Use plain drive-letter paths (C:/...) for -v, not $PWD/POSIX-style paths -- on
+this host those silently mounted a stale cached copy instead of erroring.
+
 Run from repo root: testing/p23-postiz-clean
 #>
 
 $ErrorActionPreference = 'Stop'
+$ScriptsDir = ($PSScriptRoot -replace '\\', '/')
 
 $checkExitCode = 1
 $ContainerName = "zd204-sf04-pg-$([guid]::NewGuid().ToString('N').Substring(0,8))"
@@ -90,6 +97,10 @@ try {
         -e ZD204_ORG_ID `
         -e ZD204_KEY_SEED `
         -e ZD204_NAME_PREFIX `
+        -v "${ScriptsDir}/zd204-sf04-live-check.cjs:/app/scripts/zd204-sf04-live-check.cjs:ro" `
+        -v "${ScriptsDir}/zd204-sf04-live-worker.cjs:/app/scripts/zd204-sf04-live-worker.cjs:ro" `
+        -v "${ScriptsDir}/zd204-sf04-client.cjs:/app/scripts/zd204-sf04-client.cjs:ro" `
+        -v "${ScriptsDir}/zd204-sf04-fake-s3.cjs:/app/scripts/zd204-sf04-fake-s3.cjs:ro" `
         zd204-sf04-candidate:ed8e0b2a `
         node scripts/zd204-sf04-live-check.cjs
     $checkExitCode = $LASTEXITCODE

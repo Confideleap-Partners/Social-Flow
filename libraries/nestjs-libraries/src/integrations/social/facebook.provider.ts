@@ -40,6 +40,10 @@ export class FacebookProvider extends SocialAbstract implements SocialProvider {
     'pages_manage_engagement',
     'pages_read_engagement',
     'read_insights',
+    // Behind a flag: asking before Meta approves them breaks connects for people without an app role.
+    ...(process.env.FACEBOOK_DM_AUTOMATION === 'true'
+      ? ['pages_messaging', 'pages_manage_metadata']
+      : []),
   ];
   override maxConcurrentJob = 500; // Facebook has reasonable rate limits
   editor = 'normal' as const;

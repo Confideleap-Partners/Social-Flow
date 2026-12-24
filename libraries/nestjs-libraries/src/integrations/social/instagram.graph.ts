@@ -9,11 +9,11 @@ export class InstagramGraphError extends Error {
 
 // Plain fetch on purpose: the caller owns retries, a message must never be resent by a helper.
 export async function instagramGraphPost(
-  path: string,
+  url: string,
   accessToken: string,
   body?: unknown
 ): Promise<unknown> {
-  const response = await fetch(`https://graph.instagram.com/v21.0/${path}`, {
+  const response = await fetch(url, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${accessToken}`,

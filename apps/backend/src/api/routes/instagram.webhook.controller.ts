@@ -41,29 +41,66 @@ export class InstagramWebhookController {
     @Req() req: RawBodyRequest<Request>,
     @Headers('x-hub-signature-256') signature: string
   ) {
-    const appSecret = process.env.INSTAGRAM_APP_SECRET;
+    // Standalone Instagram is signed with its own secret, Pages with the Facebook app's.
+    const appSecrets = [
+      process.env.INSTAGRAM_APP_SECRET,
+      process.env.FACEBOOK_APP_SECRET,
+    ].filter(Boolean) as string[];
+    const rawBody = req.rawBody;
     if (
-      !appSecret ||
-      !req.rawBody ||
-      !verifyMetaSignature(req.rawBody, signature, appSecret)
+      !rawBody ||
+      !appSecrets.some((s) => verifyMetaSignature(rawBody, signature, s))
     ) {
+      console.warn(
+        `[instagram-webhook] rejected: ${
+          appSecrets.length
+            ? 'signature matches neither INSTAGRAM_APP_SECRET nor FACEBOOK_APP_SECRET'
+            : 'no Meta app secret is set'
+        }`
+      );
       throw new HttpException('Invalid signature', 401);
     }
 
     const url = process.env.SOCIALFLOW_INSTAGRAM_WEBHOOK_URL;
     const secret = process.env.SOCIALFLOW_WEBHOOK_SECRET;
     if (!url || !secret) {
+      console.warn(
+        '[instagram-webhook] dropped: SOCIALFLOW_INSTAGRAM_WEBHOOK_URL or SOCIALFLOW_WEBHOOK_SECRET is not set'
+      );
       return { received: true };
     }
 
-    for (const event of parseCommentEvents(
-      JSON.parse(req.rawBody.toString('utf8'))
-    )) {
-      const integrations =
-        await this._integrationService.getActiveByInternalId(
-          'instagram-standalone',
-          event.accountId
+    const payload = JSON.parse(rawBody.toString('utf8'));
+    const events = parseCommentEvents(payload);
+    // Ids and field names only: no comment text or usernames in the logs.
+    console.log(
+      `[instagram-webhook] received ${
+        events.length
+      } comment(s) by others; accounts=${(payload?.entry || []).map(
+        (e: any) => e?.id
+      )} fields=${(payload?.entry || []).flatMap((e: any) =>
+        (e?.changes || [])
+          .map((c: any) => c?.field)
+          .concat(e?.messaging ? ['messaging'] : [])
+      )}`
+    );
+
+    for (const event of events) {
+      const integrations = (
+        await Promise.all(
+          event.providers.map((provider) =>
+            this._integrationService.getActiveByInternalId(
+              provider,
+              event.accountId
+            )
+          )
+        )
+      ).flat();
+      if (!integrations.length) {
+        console.warn(
+          `[instagram-webhook] no active channel for account ${event.accountId}`
         );
+      }
       for (const integration of integrations) {
         const body = JSON.stringify({
           postizOrgId: integration.organizationId,
@@ -89,6 +126,9 @@ export class InstagramWebhookController {
           );
           throw new HttpException('Delivery failed', 502);
         }
+        console.log(
+          `[instagram-webhook] comment ${event.commentId} on media ${event.mediaId} passed to SocialFlow`
+        );
       }
     }
     return { received: true };

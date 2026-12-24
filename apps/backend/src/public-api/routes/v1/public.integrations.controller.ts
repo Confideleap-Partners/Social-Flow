@@ -61,7 +61,14 @@ const PUBLIC_API_ALLOWED_MIME = new Set<string>([
   'video/mp4',
 ]);
 import * as Sentry from '@sentry/nestjs';
-import { InstagramStandaloneProvider } from '@gitroom/nestjs-libraries/integrations/social/instagram.standalone.provider';
+import {
+  isDmProvider,
+  metaDm,
+} from '@gitroom/nestjs-libraries/integrations/social/meta.dm';
+import {
+  isPolledProvider,
+  polledDm,
+} from '@gitroom/nestjs-libraries/integrations/social/polled.dm';
 import { InstagramReplyDto } from '@gitroom/nestjs-libraries/dtos/integrations/instagram.reply.dto';
 import {
   socialIntegrationList,
@@ -405,18 +412,31 @@ export class PublicIntegrationsController {
     return post;
   }
 
-  // Instagram comment-to-DM. SocialFlow decides what to send; this only holds the token.
+  // Comment-to-DM. The path says instagram for every platform.
+  // SocialFlow decides what to send; this only holds the token.
   @Post('/integrations/:id/instagram/subscribe')
   subscribeInstagram(
     @GetOrgFromRequest() org: Organization,
     @Param('id') id: string
   ) {
-    return this.instagramCall(org.id, id, (provider, integration) =>
-      provider.subscribeCommentWebhooks(
-        integration.internalId,
-        integration.token
-      )
+    // Polled platforms have nothing to subscribe to.
+    return this.commentDm(org.id, id, async (dm) =>
+      'subscribe' in dm ? dm.subscribe() : undefined
     );
+  }
+
+  // New comments on one post, for platforms that send no webhook. Empty for the others.
+  @Get('/integrations/:id/instagram/comments')
+  async dmComments(
+    @GetOrgFromRequest() org: Organization,
+    @Param('id') id: string,
+    @Query('mediaId') mediaId: string
+  ) {
+    let comments: unknown[] = [];
+    await this.commentDm(org.id, id, async (dm) => {
+      if ('comments' in dm && mediaId) comments = await dm.comments(mediaId);
+    });
+    return { comments };
   }
 
   @Post('/integrations/:id/instagram/private-reply')
@@ -425,13 +445,8 @@ export class PublicIntegrationsController {
     @Param('id') id: string,
     @Body() body: InstagramReplyDto
   ) {
-    return this.instagramCall(org.id, id, (provider, integration) =>
-      provider.sendPrivateReply(
-        integration.internalId,
-        integration.token,
-        body.commentId,
-        body.message
-      )
+    return this.commentDm(org.id, id, (dm) =>
+      dm.privateReply(body.commentId, body.message, body.commenterId)
     );
   }
 
@@ -441,17 +456,16 @@ export class PublicIntegrationsController {
     @Param('id') id: string,
     @Body() body: InstagramReplyDto
   ) {
-    return this.instagramCall(org.id, id, (provider, integration) =>
-      provider.replyToComment(integration.token, body.commentId, body.message)
+    return this.commentDm(org.id, id, (dm) =>
+      dm.publicReply(body.commentId, body.message)
     );
   }
 
-  private async instagramCall(
+  private async commentDm(
     orgId: string,
     id: string,
     call: (
-      provider: InstagramStandaloneProvider,
-      integration: { internalId: string; token: string }
+      dm: ReturnType<typeof metaDm> | ReturnType<typeof polledDm>
     ) => Promise<unknown>
   ) {
     Sentry.metrics.count('public_api-request', 1);
@@ -459,19 +473,27 @@ export class PublicIntegrationsController {
       orgId,
       id
     );
-    if (integration?.providerIdentifier !== 'instagram-standalone') {
-      throw new HttpException({ msg: 'Instagram channel not found' }, 404);
+    const providerIdentifier = integration?.providerIdentifier;
+    const channel = integration && {
+      internalId: integration.internalId,
+      token: integration.token,
+      profile: integration.profile,
+    };
+    const dm = !channel
+      ? undefined
+      : isDmProvider(providerIdentifier)
+      ? metaDm({ ...channel, providerIdentifier })
+      : isPolledProvider(providerIdentifier)
+      ? polledDm({ ...channel, providerIdentifier })
+      : undefined;
+    if (!dm) {
+      throw new HttpException({ msg: 'This channel cannot auto-reply to comments' }, 404);
     }
     try {
-      await call(
-        this._integrationManager.getSocialIntegration(
-          'instagram-standalone'
-        ) as unknown as InstagramStandaloneProvider,
-        integration
-      );
+      await call(dm);
     } catch (err: any) {
       throw new HttpException(
-        { msg: err?.message || 'Instagram request failed' },
+        { msg: err?.message || 'Platform request failed' },
         err?.status === 429 ? 429 : err?.status < 500 ? 422 : 502
       );
     }

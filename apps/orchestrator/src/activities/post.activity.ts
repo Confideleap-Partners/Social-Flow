@@ -89,6 +89,7 @@ function reanchorInterval(post: any) {
 
   return { ...post, publishDate: new Date(next) };
 }
+import { traceFrom, traceHeaders } from '@gitroom/nestjs-libraries/trace/trace';
 
 @Injectable()
 @Activity()
@@ -502,15 +503,17 @@ export class PostActivity {
           const v1 = createHmac('sha256', globalSecret!)
             .update(`${ts},${body}`)
             .digest('hex');
+          const trace = traceFrom();
           const res = await fetch(globalUrl!, {
             method: 'POST',
             headers: {
+              ...traceHeaders(trace),
               'Content-Type': 'application/json',
               'X-SocialFlow-Signature': `t=${ts},v1=${v1}`,
             },
             body,
           });
-          console.log(`[socialflow-webhook] post ${postId} org ${orgId} -> HTTP ${res.status}`);
+          console.log(`[socialflow-webhook] post ${postId} org ${orgId} -> HTTP ${res.status} request_id=${trace.request_id} trace_id=${trace.trace_id}`);
         } catch (e) {
           console.error(`[socialflow-webhook] post ${postId} org ${orgId} delivery failed`, e);
         }

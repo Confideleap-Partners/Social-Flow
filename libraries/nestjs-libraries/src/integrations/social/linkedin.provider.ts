@@ -910,6 +910,8 @@ export class LinkedinProvider extends SocialAbstract implements SocialProvider {
     };
 
     const extractText = (comment: Record<string, any>): string => {
+      if (typeof comment?.message?.text === 'string')
+        return comment.message.text;
       if (typeof comment?.comment === 'string') return comment.comment;
       if (typeof comment?.content === 'string') return comment.content;
       if (typeof comment?.content?.comment === 'string')
@@ -920,7 +922,14 @@ export class LinkedinProvider extends SocialAbstract implements SocialProvider {
     };
 
     return (json.elements || []).map((comment) => ({
-      id: String(comment.id || comment.object || ''),
+      // The URN carries the post, which a reply needs.
+      id: String(
+        comment.commentUrn ||
+          comment.$URN ||
+          (comment.id
+            ? `urn:li:comment:(${comment.object || platformPostId},${comment.id})`
+            : '')
+      ),
       text: extractText(comment),
       username: String(comment.actor || '').split(':').pop() || undefined,
       createdAt: comment.created?.time

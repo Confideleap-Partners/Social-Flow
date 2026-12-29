@@ -15,7 +15,7 @@ export const isDmProvider = (value?: string): value is DmProvider =>
 
 export interface DmConversation {
   id: string;
-  participant: { id: string; name: string };
+  participant: { id: string; name: string; picture?: string };
   updatedAt: string;
   /** Oldest first. */
   messages: Array<{
@@ -59,7 +59,7 @@ export function metaDm(integration: {
         `${host}/me/conversations?platform=${platform}&limit=25&fields=${fields}`,
         token
       );
-      return (json.data || []).flatMap((c: any) => {
+      const list: DmConversation[] = (json.data || []).flatMap((c: any) => {
         const other = (c.participants?.data || []).find((p: any) => !isMe(p));
         if (!other) return [];
         return [
@@ -81,6 +81,17 @@ export function metaDm(integration: {
           },
         ];
       });
+      // ponytail: one profile call per conversation on every refresh; cache by person if Meta's limits bite.
+      await Promise.all(
+        list.map(async ({ participant }) => {
+          const profile: any = await instagramGraphGet(
+            `${host}/${encodeURIComponent(participant.id)}?fields=profile_pic`,
+            token
+          ).catch(() => undefined);
+          if (profile?.profile_pic) participant.picture = profile.profile_pic;
+        })
+      );
+      return list;
     },
     // Meta accepts this only within 24 hours of the person's last message.
     send: (recipientId: string, message: string) =>

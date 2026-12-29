@@ -68,13 +68,15 @@ describe('metaDm', () => {
       profile: 'acme',
     });
 
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ profile_pic: 'https://cdn/ann.jpg' }) });
+
     const [thread] = await dm.conversations();
 
     expect(fetchMock.mock.calls[0][0]).toContain(
       '/me/conversations?platform=instagram'
     );
     expect(fetchMock.mock.calls[0][1].method).toBe('GET');
-    expect(thread.participant).toEqual({ id: 'u1', name: 'ann' });
+    expect(thread.participant).toEqual({ id: 'u1', name: 'ann', picture: 'https://cdn/ann.jpg' });
     expect(thread.messages.map((m) => [m.id, m.fromMe])).toEqual([
       ['m1', false],
       ['m2', true],

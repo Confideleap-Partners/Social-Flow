@@ -8,13 +8,14 @@ export class InstagramGraphError extends Error {
 }
 
 // Plain fetch on purpose: the caller owns retries, a message must never be resent by a helper.
-export async function instagramGraphPost(
+async function instagramGraph(
+  method: 'GET' | 'POST',
   url: string,
   accessToken: string,
   body?: unknown
 ): Promise<unknown> {
   const response = await fetch(url, {
-    method: 'POST',
+    method,
     headers: {
       Authorization: `Bearer ${accessToken}`,
       'Content-Type': 'application/json',
@@ -33,3 +34,12 @@ export async function instagramGraphPost(
   }
   return json;
 }
+
+export const instagramGraphPost = (
+  url: string,
+  accessToken: string,
+  body?: unknown
+) => instagramGraph('POST', url, accessToken, body);
+
+export const instagramGraphGet = (url: string, accessToken: string) =>
+  instagramGraph('GET', url, accessToken);

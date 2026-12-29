@@ -69,6 +69,7 @@ import {
   isPolledProvider,
   polledDm,
 } from '@gitroom/nestjs-libraries/integrations/social/polled.dm';
+import { DmSendDto } from '@gitroom/nestjs-libraries/dtos/integrations/dm.send.dto';
 import { InstagramReplyDto } from '@gitroom/nestjs-libraries/dtos/integrations/instagram.reply.dto';
 import {
   socialIntegrationList,
@@ -459,6 +460,35 @@ export class PublicIntegrationsController {
     return this.commentDm(org.id, id, (dm) =>
       dm.publicReply(body.commentId, body.message)
     );
+  }
+
+  // Direct messages for the SocialFlow inbox. Read live, nothing is stored.
+  @Get('/integrations/:id/conversations')
+  async conversations(
+    @GetOrgFromRequest() org: Organization,
+    @Param('id') id: string
+  ) {
+    let conversations: unknown[] = [];
+    await this.commentDm(org.id, id, async (dm) => {
+      if ('conversations' in dm) conversations = await dm.conversations();
+    });
+    return { conversations };
+  }
+
+  @Post('/integrations/:id/messages')
+  sendMessage(
+    @GetOrgFromRequest() org: Organization,
+    @Param('id') id: string,
+    @Body() body: DmSendDto
+  ) {
+    return this.commentDm(org.id, id, async (dm) => {
+      if (!('send' in dm)) {
+        throw Object.assign(new Error('This channel has no direct messages'), {
+          status: 400,
+        });
+      }
+      await dm.send(body.recipientId, body.message);
+    });
   }
 
   private async commentDm(

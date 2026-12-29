@@ -1,4 +1,7 @@
-import { instagramGraphPost } from '@gitroom/nestjs-libraries/integrations/social/instagram.graph';
+import {
+  instagramGraphGet,
+  instagramGraphPost,
+} from '@gitroom/nestjs-libraries/integrations/social/instagram.graph';
 
 export const DM_PROVIDERS = [
   'instagram-standalone',
@@ -10,11 +13,25 @@ export type DmProvider = (typeof DM_PROVIDERS)[number];
 export const isDmProvider = (value?: string): value is DmProvider =>
   DM_PROVIDERS.includes(value as DmProvider);
 
-/** The three Meta calls comment-to-DM needs, for whichever way the channel was connected. */
+export interface DmConversation {
+  id: string;
+  participant: { id: string; name: string };
+  updatedAt: string;
+  /** Oldest first. */
+  messages: Array<{
+    id: string;
+    text: string;
+    fromMe: boolean;
+    createdAt: string;
+  }>;
+}
+
+/** The Meta messaging calls (comment-to-DM and the inbox), for whichever way the channel was connected. */
 export function metaDm(integration: {
   providerIdentifier: DmProvider;
   internalId: string;
   token: string;
+  profile?: string | null;
 }) {
   const { providerIdentifier, internalId } = integration;
   const standalone = providerIdentifier === 'instagram-standalone';
@@ -26,7 +43,51 @@ export function metaDm(integration: {
   const post = (path: string, body?: unknown) =>
     instagramGraphPost(`${host}/${path}`, token, body);
 
+  // Meta names the business by id or by username, depending on the API.
+  const isMe = (user?: { id?: string; username?: string }) =>
+    user?.id === internalId ||
+    (!!integration.profile && user?.username === integration.profile);
+
   return {
+    // Meta returns at most 20 messages' contents per conversation.
+    conversations: async (): Promise<DmConversation[]> => {
+      const platform =
+        providerIdentifier === 'facebook' ? 'messenger' : 'instagram';
+      const fields =
+        'participants,updated_time,messages.limit(20){id,message,from,created_time}';
+      const json: any = await instagramGraphGet(
+        `${host}/me/conversations?platform=${platform}&limit=25&fields=${fields}`,
+        token
+      );
+      return (json.data || []).flatMap((c: any) => {
+        const other = (c.participants?.data || []).find((p: any) => !isMe(p));
+        if (!other) return [];
+        return [
+          {
+            id: c.id,
+            participant: {
+              id: other.id,
+              name: other.name || other.username || 'Unknown',
+            },
+            updatedAt: c.updated_time,
+            messages: (c.messages?.data || [])
+              .map((msg: any) => ({
+                id: msg.id,
+                text: msg.message || '',
+                fromMe: isMe(msg.from),
+                createdAt: msg.created_time,
+              }))
+              .reverse(),
+          },
+        ];
+      });
+    },
+    // Meta accepts this only within 24 hours of the person's last message.
+    send: (recipientId: string, message: string) =>
+      post(`${internalId}/messages`, {
+        recipient: { id: recipientId },
+        message: { text: message },
+      }),
     // Standalone subscribes the account; the others subscribe the Page behind the token.
     subscribe: () =>
       post(

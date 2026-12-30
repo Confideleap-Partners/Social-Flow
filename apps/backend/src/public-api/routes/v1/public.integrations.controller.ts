@@ -69,6 +69,10 @@ import {
   isPolledProvider,
   polledDm,
 } from '@gitroom/nestjs-libraries/integrations/social/polled.dm';
+import {
+  isXDmInbox,
+  xDmInbox,
+} from '@gitroom/nestjs-libraries/integrations/social/x.dm.inbox';
 import { DmSendDto } from '@gitroom/nestjs-libraries/dtos/integrations/dm.send.dto';
 import { InstagramReplyDto } from '@gitroom/nestjs-libraries/dtos/integrations/instagram.reply.dto';
 import {
@@ -446,9 +450,12 @@ export class PublicIntegrationsController {
     @Param('id') id: string,
     @Body() body: InstagramReplyDto
   ) {
-    return this.commentDm(org.id, id, (dm) =>
-      dm.privateReply(body.commentId, body.message, body.commenterId)
-    );
+    // Only the inbox switch yields a client without the reply calls.
+    return this.commentDm(org.id, id, async (dm) => {
+      if ('privateReply' in dm) {
+        await dm.privateReply(body.commentId, body.message, body.commenterId);
+      }
+    });
   }
 
   @Post('/integrations/:id/instagram/comment-reply')
@@ -457,9 +464,11 @@ export class PublicIntegrationsController {
     @Param('id') id: string,
     @Body() body: InstagramReplyDto
   ) {
-    return this.commentDm(org.id, id, (dm) =>
-      dm.publicReply(body.commentId, body.message)
-    );
+    return this.commentDm(org.id, id, async (dm) => {
+      if ('publicReply' in dm) {
+        await dm.publicReply(body.commentId, body.message);
+      }
+    });
   }
 
   // Direct messages for the SocialFlow inbox. Read live, nothing is stored.
@@ -471,7 +480,7 @@ export class PublicIntegrationsController {
     let conversations: unknown[] = [];
     await this.commentDm(org.id, id, async (dm) => {
       if ('conversations' in dm) conversations = await dm.conversations();
-    });
+    }, true);
     return { conversations };
   }
 
@@ -488,15 +497,20 @@ export class PublicIntegrationsController {
         });
       }
       await dm.send(body.recipientId, body.message);
-    });
+    }, true);
   }
 
   private async commentDm(
     orgId: string,
     id: string,
     call: (
-      dm: ReturnType<typeof metaDm> | ReturnType<typeof polledDm>
-    ) => Promise<unknown>
+      dm:
+        | ReturnType<typeof metaDm>
+        | ReturnType<typeof polledDm>
+        | ReturnType<typeof xDmInbox>
+    ) => Promise<unknown>,
+    // The inbox reads X on its own switch, separate from comment automation.
+    inbox = false
   ) {
     Sentry.metrics.count('public_api-request', 1);
     const integration = await this._integrationService.getIntegrationById(
@@ -513,6 +527,8 @@ export class PublicIntegrationsController {
       ? undefined
       : isDmProvider(providerIdentifier)
       ? metaDm({ ...channel, providerIdentifier })
+      : inbox && isXDmInbox(providerIdentifier)
+      ? xDmInbox(channel)
       : isPolledProvider(providerIdentifier)
       ? polledDm({ ...channel, providerIdentifier })
       : undefined;
@@ -731,6 +747,10 @@ export class PublicIntegrationsController {
         capabilities: this._integrationService.getCapabilities(
           integration.providerIdentifier
         ),
+        // Whether the SocialFlow inbox may read this channel's direct messages.
+        dmInbox:
+          isDmProvider(integration.providerIdentifier) ||
+          isXDmInbox(integration.providerIdentifier),
       }));
   }
 
